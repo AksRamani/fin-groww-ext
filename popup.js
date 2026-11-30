@@ -1668,45 +1668,101 @@ function setupGsheetSyncControls() {
     }
 
     const { dateKey: todayKey, displayDate: todayDisplayDate, dayName: todayDayName } = getIstDateInfoPopup();
-    const cleanHistory = filterRealHistory(cachedDailyHistory);
-    const historyByUser = cleanHistory?.byUser || {};
 
-    // Collect all candidate active profiles (profiles cache + leaderboard + history)
-    const candidateSet = new Set(Object.keys(historyByUser).filter((u) => !u.includes("ALL USERS")));
-    (cachedProfiles || []).forEach((p) => {
-      const u = typeof p === "string" ? p : p.user_name;
-      if (u && !u.includes("ALL USERS")) candidateSet.add(u);
-    });
-    (cachedLeaderboard || []).forEach((p) => {
-      const u = p.user_name || p.name;
-      if (u && !u.includes("ALL USERS")) candidateSet.add(u);
+    // Fetch fresh live profiles + leaderboard from server (prevents stale deleted profiles from syncing)
+    const [profRes, lbRes, stAuth] = await Promise.all([
+      popupAuthFetch("/api/paper/profiles"),
+      popupAuthFetch("/api/paper/leaderboard"),
+      chrome.storage.local.get(["fg_auth_user"]),
+    ]);
+
+    const candidateMap = new Map();
+    const addCandidate = (p) => {
+      const u = typeof p === "string" ? p : p?.user_name || p?.name;
+      if (!u || u.includes("ALL USERS") || /^[-\d\.,]+$/.test(u)) return;
+      candidateMap.set(u.trim(), { ...(candidateMap.get(u.trim()) || {}), ...(typeof p === "object" ? p : {}), user_name: u.trim() });
+    };
+
+    const pArr = Array.isArray(profRes) ? profRes : profRes?.profiles || [];
+    const lArr = Array.isArray(lbRes) ? lbRes : lbRes?.leaderboard || [];
+    pArr.forEach(addCandidate);
+    lArr.forEach(addCandidate);
+
+    if (candidateMap.size === 0) {
+      (cachedProfiles || []).forEach(addCandidate);
+      (cachedLeaderboard || []).forEach(addCandidate);
+    }
+
+    const authUser = stAuth?.fg_auth_user || null;
+    const ownName = (authUser?.trading_profile_name || authUser?.full_name || currentProfile || "").trim().toLowerCase();
+    const activeUsers = Array.from(candidateMap.keys()).sort((a, b) => {
+      const aOwn = a.trim().toLowerCase() === ownName ? -1 : 0;
+      const bOwn = b.trim().toLowerCase() === ownName ? -1 : 0;
+      return aOwn - bOwn;
     });
 
-    const hosts = API_HOSTS;
-    const activeUsers = Array.from(candidateSet);
     const rows = [];
+    const seenTradeSigs = new Set();
 
-    // Fetch trades + session state per profile with JWT auth and compute strictly current-day (todayKey) metrics
-    const perProfileResults = await Promise.all(
-      activeUsers.map(async (userName) => {
-        const [tradesData, sessionData] = await Promise.all([
-          popupAuthFetch(`/api/paper/trades?user=${encodeURIComponent(userName)}&limit=10000`),
-          popupAuthFetch(`/api/paper/session/state?user=${encodeURIComponent(userName)}`),
-        ]);
+    for (const userName of activeUsers) {
+      const [tradesData, sessionData] = await Promise.all([
+        popupAuthFetch(`/api/paper/trades?user=${encodeURIComponent(userName)}&limit=10000`),
+        popupAuthFetch(`/api/paper/session/state?user=${encodeURIComponent(userName)}`),
+      ]);
 
-        const rawClosedTrades = tradesData && Array.isArray(tradesData.trades) ? tradesData.trades : [];
-        const rawOpenPositions = sessionData && Array.isArray(sessionData.active_positions) ? sessionData.active_positions : [];
+      const rawClosedTrades = tradesData && Array.isArray(tradesData.trades) ? tradesData.trades : [];
+      const rawOpenPositions = sessionData && Array.isArray(sessionData.active_positions) ? sessionData.active_positions : [];
+      const lbMeta = candidateMap.get(userName) || {};
+
+      // Detect backend user-scoping (when API returns logged-in user's data regardless of ?user=)
+      const returnedUser = sessionData?.user_name || sessionData?.account?.user_name || "";
+      const ids = [];
+      rawClosedTrades.forEach((t) => { if (t?.trade_id) ids.push(String(t.trade_id)); });
+      rawOpenPositions.forEach((p) => { if (p?.trade_id) ids.push(String(p.trade_id)); });
+      ids.sort();
+      const sig = ids.join("|");
+
+      let isScoped = false;
+      if (returnedUser && returnedUser.trim().toLowerCase() !== userName.trim().toLowerCase()) {
+        isScoped = true;
+      } else if (sig && seenTradeSigs.has(sig)) {
+        isScoped = true;
+      } else if (sig) {
+        seenTradeSigs.add(sig);
+      }
+
+      let metrics = null;
+      let eq = 100000;
+      let dayOpenPositionsCount = 0;
+
+      if (!isScoped) {
         const { dayClosedTrades, dayOpenPositions } = filterCurrentDayTradesPopup(rawClosedTrades, rawOpenPositions, todayKey);
-        const metrics = computeDailyMetricsPopup(dayClosedTrades, dayOpenPositions);
+        metrics = computeDailyMetricsPopup(dayClosedTrades, dayOpenPositions);
         const profAccount = sessionData?.account || {};
-        const eq = Number(profAccount.account_equity || profAccount.equity || 100000);
-        return { userName, metrics, eq, dayOpenPositionsCount: dayOpenPositions.length };
-      }),
-    );
-
-    for (const item of perProfileResults) {
-      if (!item) continue;
-      const { userName, metrics, eq, dayOpenPositionsCount } = item;
+        eq = Number(profAccount.account_equity || profAccount.equity || lbMeta.account_equity || lbMeta.equity || 100000);
+        dayOpenPositionsCount = dayOpenPositions.length;
+      } else {
+        const lbPnl = Number(lbMeta.net_pnl !== undefined ? lbMeta.net_pnl : (lbMeta.total_pnl !== undefined ? lbMeta.total_pnl : 0)) || 0;
+        const lbRealized = Number(lbMeta.realized_pnl !== undefined ? lbMeta.realized_pnl : lbPnl) || 0;
+        const lbUnrealized = Number(lbMeta.unrealized_pnl) || 0;
+        const lbCharges = Number(lbMeta.total_charges !== undefined ? lbMeta.total_charges : (lbMeta.charges || 0)) || 0;
+        const lbTrades = Number(lbMeta.total_trades || 0) || 0;
+        const lbWins = Number(lbMeta.winning_trades || 0) || 0;
+        const lbLosses = Number(lbMeta.losing_trades || 0) || 0;
+        const lbWr = Number(lbMeta.win_rate || 0) || 0;
+        dayOpenPositionsCount = Number(lbMeta.open_positions_count || 0) || 0;
+        eq = Number(lbMeta.account_equity || lbMeta.equity || (100000 + lbPnl));
+        metrics = {
+          totalPnl: Number(lbPnl.toFixed(2)),
+          realizedPnl: Number(lbRealized.toFixed(2)),
+          unrealizedPnl: Number(lbUnrealized.toFixed(2)),
+          charges: Number(lbCharges.toFixed(2)),
+          tradesCount: lbTrades,
+          wins: lbWins,
+          losses: lbLosses,
+          winRate: lbWr,
+        };
+      }
 
       // ONLY include profiles that have actual trades or P&L today
       if (metrics.tradesCount === 0 && Math.abs(metrics.totalPnl) < 0.001 && Math.abs(metrics.realizedPnl) < 0.001) {

@@ -174,6 +174,35 @@ async function getTodayMetricsForProfile(profileName, activePositions = [], forc
   return computeDailyMetricsFromTrades(dayClosedTrades, dayOpenPositions);
 }
 
+// Build a deterministic signature of trade IDs to detect when backend scopes /api/paper/trades to the logged-in user
+function getTradesSignature(closedTrades = [], openPositions = []) {
+  const ids = [];
+  for (const t of closedTrades) {
+    if (t && t.trade_id) ids.push(String(t.trade_id));
+  }
+  for (const p of openPositions) {
+    if (p && p.trade_id) ids.push(String(p.trade_id));
+  }
+  if (ids.length === 0) return "";
+  ids.sort();
+  return ids.join("|");
+}
+
+function isResponseScopedToDifferentProfile(requestedUser, sessionRes, rawClosedTrades, rawOpenPositions, seenTradeSigs) {
+  const returnedUser = sessionRes?.user_name || sessionRes?.account?.user_name || "";
+  if (returnedUser && returnedUser.trim().toLowerCase() !== requestedUser.trim().toLowerCase()) {
+    return true;
+  }
+  const sig = getTradesSignature(rawClosedTrades, rawOpenPositions);
+  if (sig && seenTradeSigs.has(sig)) {
+    return true;
+  }
+  if (sig) {
+    seenTradeSigs.add(sig);
+  }
+  return false;
+}
+
 // Clean daily P&L history to ensure ONLY real server profiles and real sessions are kept
 function cleanDailyPnlHistory(validProfiles = []) {
   if (!dailyPnlHistory || !dailyPnlHistory.byUser) return;
@@ -574,53 +603,70 @@ async function syncAllProfilesSessionStates(profileNames = []) {
 
   console.log(`[FinGroww Background] Fetching real session states & charges for ${validNames.length} profiles...`);
 
-  await Promise.all(
-    validNames.map(async (u) => {
-      try {
-        const res = await apiFetch(`/api/paper/session/state?user=${encodeURIComponent(u)}`, {}, 12000);
-        if (res && res.account) {
-          const acc = res.account;
-          const openPositions = res.active_positions || [];
-          const todayMetrics = await getTodayMetricsForProfile(u, openPositions);
-          const initCap = Number(acc.initial_capital) || 100000;
+  const preferredName = (authUser?.trading_profile_name || authUser?.full_name || currentProfile || "").trim().toLowerCase();
+  const sortedNames = [...validNames].sort((a, b) => {
+    const aMatch = a.trim().toLowerCase() === preferredName ? -1 : 0;
+    const bMatch = b.trim().toLowerCase() === preferredName ? -1 : 0;
+    return aMatch - bMatch;
+  });
 
-          acc.today_pnl = todayMetrics.totalPnl;
-          acc.today_realized_pnl = todayMetrics.realizedPnl;
-          acc.today_unrealized_pnl = todayMetrics.unrealizedPnl;
-          acc.today_charges = todayMetrics.charges;
-          acc.today_trades_count = todayMetrics.tradesCount;
-          acc.today_return_pct = Number(((todayMetrics.totalPnl / initCap) * 100).toFixed(2));
-
-          profileCaches[u] = {
-            ...(profileCaches[u] || {}),
-            account: acc,
-            status: res.engine_status || res.status || "RUNNING",
-            positions: openPositions,
-            timestamp: Date.now()
-          };
-
-          if (todayMetrics.tradesCount > 0 || Math.abs(todayMetrics.totalPnl) > 0.001) {
-            updateDailyPnlRecord(
-              u,
-              acc,
-              res.engine_status || res.status || "RUNNING",
-              todayMetrics.openCount,
-              {
-                total_trades: todayMetrics.tradesCount,
-                total_closed_trades_count: todayMetrics.closedCount,
-                winning_trades: todayMetrics.wins,
-                losing_trades: todayMetrics.losses,
-                win_rate: todayMetrics.winRate,
-                open_positions_count: todayMetrics.openCount
-              }
-            );
-          }
+  const seenSigs = new Set();
+  for (const u of sortedNames) {
+    try {
+      const res = await apiFetch(`/api/paper/session/state?user=${encodeURIComponent(u)}`, {}, 12000);
+      if (res && res.account) {
+        const returnedUser = res.user_name || res.account?.user_name || "";
+        if (returnedUser && returnedUser.trim().toLowerCase() !== u.trim().toLowerCase()) {
+          continue;
         }
-      } catch (err) {
-        console.warn(`[FinGroww Background] Failed to fetch session state for ${u}:`, err);
+        const acc = res.account;
+        const openPositions = res.active_positions || [];
+        const todayMetrics = await getTodayMetricsForProfile(u, openPositions);
+        const dayClosed = todayClosedCache[u]?.dayClosedTrades || [];
+        const sig = getTradesSignature(dayClosed, openPositions);
+        if (sig && seenSigs.has(sig)) {
+          continue;
+        }
+        if (sig) seenSigs.add(sig);
+
+        const initCap = Number(acc.initial_capital) || 100000;
+
+        acc.today_pnl = todayMetrics.totalPnl;
+        acc.today_realized_pnl = todayMetrics.realizedPnl;
+        acc.today_unrealized_pnl = todayMetrics.unrealizedPnl;
+        acc.today_charges = todayMetrics.charges;
+        acc.today_trades_count = todayMetrics.tradesCount;
+        acc.today_return_pct = Number(((todayMetrics.totalPnl / initCap) * 100).toFixed(2));
+
+        profileCaches[u] = {
+          ...(profileCaches[u] || {}),
+          account: acc,
+          status: res.engine_status || res.status || "RUNNING",
+          positions: openPositions,
+          timestamp: Date.now()
+        };
+
+        if (todayMetrics.tradesCount > 0 || Math.abs(todayMetrics.totalPnl) > 0.001) {
+          updateDailyPnlRecord(
+            u,
+            acc,
+            res.engine_status || res.status || "RUNNING",
+            todayMetrics.openCount,
+            {
+              total_trades: todayMetrics.tradesCount,
+              total_closed_trades_count: todayMetrics.closedCount,
+              winning_trades: todayMetrics.wins,
+              losing_trades: todayMetrics.losses,
+              win_rate: todayMetrics.winRate,
+              open_positions_count: todayMetrics.openCount
+            }
+          );
+        }
       }
-    })
-  );
+    } catch (err) {
+      console.warn(`[FinGroww Background] Failed to fetch session state for ${u}:`, err);
+    }
+  }
 
   lastMultiProfileSyncTime = Date.now();
   await chrome.storage.local.set({
@@ -710,6 +756,11 @@ async function performMasterSync() {
           knownSet.add(name);
         }
       });
+    }
+
+    // Purge any deleted/obsolete profiles from dailyPnlHistory when server responds with live profiles
+    if ((profilesData || rawLb.length > 0) && profilesList.length > 0) {
+      cleanDailyPnlHistory(profilesList);
     }
 
     // Filter strictly RUNNING profiles for ranking competition
@@ -1276,19 +1327,17 @@ async function exportAllProfilesTradesCsv(options = {}) {
       leaderboardRes.leaderboard.forEach(p => addProfileCandidate(p.user_name || p.name, p));
     }
 
-    if (stored.fg_profiles_cache && Array.isArray(stored.fg_profiles_cache)) {
-      stored.fg_profiles_cache.forEach(p => addProfileCandidate(typeof p === "string" ? p : p.user_name, p));
-    }
-
-    if (stored.fg_daily_pnl_history && stored.fg_daily_pnl_history.byUser) {
-      Object.keys(stored.fg_daily_pnl_history.byUser).forEach(u => addProfileCandidate(u));
-    }
-
-    if (stored.fg_selected_profile) {
-      addProfileCandidate(stored.fg_selected_profile);
-    }
-    if (currentProfile) {
-      addProfileCandidate(currentProfile);
+    // Only fallback to local cache if server returned zero profiles (prevents deleted profiles from reappearing)
+    if (allProfilesMap.size === 0) {
+      if (stored.fg_profiles_cache && Array.isArray(stored.fg_profiles_cache)) {
+        stored.fg_profiles_cache.forEach(p => addProfileCandidate(typeof p === "string" ? p : p.user_name, p));
+      }
+      if (stored.fg_selected_profile) {
+        addProfileCandidate(stored.fg_selected_profile);
+      }
+      if (currentProfile) {
+        addProfileCandidate(currentProfile);
+      }
     }
 
     console.log(`[FinGroww Background] Discovered ${allProfilesMap.size} unique candidate profiles across all sources.`);
@@ -1334,6 +1383,15 @@ async function exportAllProfilesTradesCsv(options = {}) {
     const allCombinedRawRows = [];
     let grandTotalTrades = 0;
 
+    // Sort so logged-in user's own profile is processed first for accurate duplicate/scoping detection
+    const ownName = (authUser?.trading_profile_name || authUser?.full_name || currentProfile || "").trim().toLowerCase();
+    activeProfitLossProfiles.sort((a, b) => {
+      const aOwn = a.name.trim().toLowerCase() === ownName ? -1 : 0;
+      const bOwn = b.name.trim().toLowerCase() === ownName ? -1 : 0;
+      return aOwn - bOwn;
+    });
+    const seenCsvTradeSigs = new Set();
+
     for (let i = 0; i < activeProfitLossProfiles.length; i++) {
       const prof = activeProfitLossProfiles[i];
       const pName = prof.name;
@@ -1354,6 +1412,12 @@ async function exportAllProfilesTradesCsv(options = {}) {
 
         const rawClosedTrades = tradesRes && Array.isArray(tradesRes.trades) ? tradesRes.trades : [];
         const rawOpenPositions = sessionRes && Array.isArray(sessionRes.active_positions) ? sessionRes.active_positions : [];
+
+        // Detect backend user-scoping: skip if backend returned another user's (logged-in user's) trades
+        if (isResponseScopedToDifferentProfile(pName, sessionRes, rawClosedTrades, rawOpenPositions, seenCsvTradeSigs)) {
+          console.log(`[FinGroww Background] Skipping "${pName}" CSV: backend returned scoped data belonging to another profile.`);
+          continue;
+        }
 
         // Filter strictly to current day (todayKey) so carryforward data from previous days is never exported
         const { dayClosedTrades: closedTrades, dayOpenPositions: openPositions } = filterCurrentDayTradesAndPositions(
@@ -1578,119 +1642,158 @@ async function syncDailyPnlToGoogleSheet(options = {}) {
     const dKey = options.targetDate || todayKey;
     const dInfo = dKey === todayKey ? { displayDate: todayDisplayDate, dayName: todayDayName } : { displayDate: dKey, dayName: "" };
 
-    // Discover all candidate profiles from server API, cache, and history
+    // Discover ONLY live profiles from server API (never stale deleted profiles from local cache)
     const [profilesRes, leaderboardRes] = await Promise.all([
       apiFetch("/api/paper/profiles", {}, 12000).catch(() => null),
       apiFetch("/api/paper/leaderboard", {}, 12000).catch(() => null)
     ]);
 
-    const candidateSet = new Set();
-    const addCandidate = (name) => {
+    const candidateMap = new Map();
+    const addCandidate = (name, meta = {}) => {
       if (!name || typeof name !== "string") return;
       const clean = name.trim();
       if (!clean || clean.includes("ALL USERS") || /^[-\d\.,]+$/.test(clean)) return;
-      candidateSet.add(clean);
+      candidateMap.set(clean, { ...(candidateMap.get(clean) || {}), ...meta, user_name: clean });
     };
 
     if (Array.isArray(profilesRes)) {
-      profilesRes.forEach(p => addCandidate(p.user_name || p.name));
+      profilesRes.forEach(p => addCandidate(p.user_name || p.name, p));
     } else if (profilesRes && Array.isArray(profilesRes.profiles)) {
-      profilesRes.profiles.forEach(p => addCandidate(p.user_name || p.name));
+      profilesRes.profiles.forEach(p => addCandidate(p.user_name || p.name, p));
     }
     if (leaderboardRes && Array.isArray(leaderboardRes.leaderboard)) {
-      leaderboardRes.leaderboard.forEach(p => addCandidate(p.user_name || p.name));
+      leaderboardRes.leaderboard.forEach(p => addCandidate(p.user_name || p.name, p));
     }
-    Object.keys(historyByUser).forEach(u => addCandidate(u));
 
-    const profilesToFetch = Array.from(candidateSet);
+    // Fallback to currentProfile only if server returned zero profiles
+    if (candidateMap.size === 0 && currentProfile) {
+      addCandidate(currentProfile);
+    }
+
+    // Sort so logged-in user's own profile is processed first for scoping/deduplication detection
+    const ownName = (authUser?.trading_profile_name || authUser?.full_name || currentProfile || "").trim().toLowerCase();
+    const profilesToFetch = Array.from(candidateMap.keys()).sort((a, b) => {
+      const aOwn = a.trim().toLowerCase() === ownName ? -1 : 0;
+      const bOwn = b.trim().toLowerCase() === ownName ? -1 : 0;
+      return aOwn - bOwn;
+    });
+
     const rows = [];
+    const seenTradeSigs = new Set();
 
-    // Fetch trades + session state for each profile and compute strictly current-day metrics
-    const perProfileResults = await Promise.all(
-      profilesToFetch.map(async (userName) => {
-        try {
-          const [tradesRes, sessionRes] = await Promise.all([
-            apiFetch(`/api/paper/trades?user=${encodeURIComponent(userName)}&limit=10000`, {}, 25000).catch(() => null),
-            apiFetch(`/api/paper/session/state?user=${encodeURIComponent(userName)}`, {}, 20000).catch(() => null)
-          ]);
+    // Fetch trades + session state sequentially/in-order to detect backend user-scoping accurately
+    for (const userName of profilesToFetch) {
+      try {
+        const [tradesRes, sessionRes] = await Promise.all([
+          apiFetch(`/api/paper/trades?user=${encodeURIComponent(userName)}&limit=10000`, {}, 25000).catch(() => null),
+          apiFetch(`/api/paper/session/state?user=${encodeURIComponent(userName)}`, {}, 20000).catch(() => null)
+        ]);
 
-          const rawClosedTrades = tradesRes && Array.isArray(tradesRes.trades) ? tradesRes.trades : [];
-          const rawOpenPositions = sessionRes && Array.isArray(sessionRes.active_positions) ? sessionRes.active_positions : [];
+        const rawClosedTrades = tradesRes && Array.isArray(tradesRes.trades) ? tradesRes.trades : [];
+        const rawOpenPositions = sessionRes && Array.isArray(sessionRes.active_positions) ? sessionRes.active_positions : [];
+        const lbMeta = candidateMap.get(userName) || {};
 
+        const isScoped = isResponseScopedToDifferentProfile(
+          userName,
+          sessionRes,
+          rawClosedTrades,
+          rawOpenPositions,
+          seenTradeSigs
+        );
+
+        let metrics = null;
+        let eq = 100000;
+        let dayOpenPositionsCount = 0;
+
+        if (!isScoped) {
           const { dayClosedTrades, dayOpenPositions } = filterCurrentDayTradesAndPositions(
             rawClosedTrades,
             rawOpenPositions,
             dKey
           );
-
-          const metrics = computeDailyMetricsFromTrades(dayClosedTrades, dayOpenPositions);
+          metrics = computeDailyMetricsFromTrades(dayClosedTrades, dayOpenPositions);
           const profAccount = sessionRes?.account || profileCaches[userName]?.account || {};
-          const eq = Number(profAccount.account_equity || profAccount.equity || 100000);
-
-          return { userName, metrics, eq, dayOpenPositionsCount: dayOpenPositions.length };
-        } catch (err) {
-          console.warn(`[FinGroww Background] Failed fetching day metrics for ${userName}:`, err);
-          return null;
+          eq = Number(profAccount.account_equity || profAccount.equity || lbMeta.account_equity || lbMeta.equity || 100000);
+          dayOpenPositionsCount = dayOpenPositions.length;
+        } else {
+          // Backend scoped /api/paper/trades & session/state to logged-in user; use this profile's own leaderboard stats instead of copying logged-in user's trades
+          const lbPnl = Number(lbMeta.net_pnl !== undefined ? lbMeta.net_pnl : (lbMeta.total_pnl !== undefined ? lbMeta.total_pnl : 0)) || 0;
+          const lbRealized = Number(lbMeta.realized_pnl !== undefined ? lbMeta.realized_pnl : lbPnl) || 0;
+          const lbUnrealized = Number(lbMeta.unrealized_pnl) || 0;
+          const lbCharges = Number(lbMeta.total_charges !== undefined ? lbMeta.total_charges : (lbMeta.charges || 0)) || 0;
+          const lbTrades = Number(lbMeta.total_trades || 0) || 0;
+          const lbWins = Number(lbMeta.winning_trades || 0) || 0;
+          const lbLosses = Number(lbMeta.losing_trades || 0) || 0;
+          const lbWr = Number(lbMeta.win_rate || 0) || 0;
+          dayOpenPositionsCount = Number(lbMeta.open_positions_count || 0) || 0;
+          eq = Number(lbMeta.account_equity || lbMeta.equity || (100000 + lbPnl));
+          metrics = {
+            totalPnl: Number(lbPnl.toFixed(2)),
+            realizedPnl: Number(lbRealized.toFixed(2)),
+            unrealizedPnl: Number(lbUnrealized.toFixed(2)),
+            charges: Number(lbCharges.toFixed(2)),
+            tradesCount: lbTrades,
+            wins: lbWins,
+            losses: lbLosses,
+            winRate: lbWr
+          };
         }
-      })
-    );
 
-    for (const item of perProfileResults) {
-      if (!item) continue;
-      const { userName, metrics, eq, dayOpenPositionsCount } = item;
+        // ONLY include profiles that have actual trades or P&L on this specific day (dKey)
+        if (metrics.tradesCount === 0 && Math.abs(metrics.totalPnl) < 0.001 && Math.abs(metrics.realizedPnl) < 0.001) {
+          continue;
+        }
 
-      // ONLY include profiles that have actual trades or P&L on this specific day (dKey)
-      if (metrics.tradesCount === 0 && Math.abs(metrics.totalPnl) < 0.001 && Math.abs(metrics.realizedPnl) < 0.001) {
-        continue;
-      }
+        const dayRecord = historyByUser[userName]?.[dKey] || {};
+        let notesText = `${metrics.tradesCount} trades executed`;
+        if (metrics.wins > 0 || metrics.losses > 0) {
+          notesText = `${metrics.tradesCount} trades (${metrics.wins}W / ${metrics.losses}L - ${metrics.winRate.toFixed(1)}% WR)${dayOpenPositionsCount > 0 ? ` • ${dayOpenPositionsCount} Open` : ""}`;
+        }
 
-      const dayRecord = historyByUser[userName]?.[dKey] || {};
-      let notesText = `${metrics.tradesCount} trades executed`;
-      if (metrics.wins > 0 || metrics.losses > 0) {
-        notesText = `${metrics.tradesCount} trades (${metrics.wins}W / ${metrics.losses}L - ${metrics.winRate.toFixed(1)}% WR)${dayOpenPositionsCount > 0 ? ` • ${dayOpenPositionsCount} Open` : ""}`;
-      }
-
-      rows.push({
-        date: dayRecord.displayDate || dInfo.displayDate || dKey,
-        dateKey: dKey,
-        dayName: dayRecord.dayName || dInfo.dayName || "",
-        time: "15:30:00",
-        trader: userName,
-        totalPnl: metrics.totalPnl,
-        charges: metrics.charges,
-        netAfterCharges: metrics.totalPnl,
-        realizedPnl: metrics.realizedPnl,
-        unrealizedPnl: metrics.unrealizedPnl,
-        equity: eq,
-        tradesCount: metrics.tradesCount,
-        status: metrics.totalPnl >= 0 ? "PROFIT" : "LOSS",
-        notes: notesText
-      });
-
-      // Keep local dailyPnlHistory aligned with exact current-day metrics
-      if (dKey === todayKey) {
-        if (!dailyPnlHistory.byUser) dailyPnlHistory.byUser = {};
-        if (!dailyPnlHistory.byUser[userName]) dailyPnlHistory.byUser[userName] = {};
-        dailyPnlHistory.byUser[userName][dKey] = {
-          ...(dailyPnlHistory.byUser[userName][dKey] || {}),
-          date: dKey,
-          displayDate: dInfo.displayDate,
-          dayName: dInfo.dayName,
+        rows.push({
+          date: dayRecord.displayDate || dInfo.displayDate || dKey,
+          dateKey: dKey,
+          dayName: dayRecord.dayName || dInfo.dayName || "",
+          time: "15:30:00",
+          trader: userName,
           totalPnl: metrics.totalPnl,
           charges: metrics.charges,
           netAfterCharges: metrics.totalPnl,
           realizedPnl: metrics.realizedPnl,
           unrealizedPnl: metrics.unrealizedPnl,
           equity: eq,
-          status: dayRecord.status || "RUNNING",
           tradesCount: metrics.tradesCount,
-          winningTrades: metrics.wins,
-          losingTrades: metrics.losses,
-          winRate: metrics.winRate,
-          openPositionsCount: dayOpenPositionsCount,
-          isReal: true,
-          timestamp: Date.now()
-        };
+          status: metrics.totalPnl >= 0 ? "PROFIT" : "LOSS",
+          notes: notesText
+        });
+
+        // Keep local dailyPnlHistory aligned with exact current-day metrics
+        if (dKey === todayKey) {
+          if (!dailyPnlHistory.byUser) dailyPnlHistory.byUser = {};
+          if (!dailyPnlHistory.byUser[userName]) dailyPnlHistory.byUser[userName] = {};
+          dailyPnlHistory.byUser[userName][dKey] = {
+            ...(dailyPnlHistory.byUser[userName][dKey] || {}),
+            date: dKey,
+            displayDate: dInfo.displayDate,
+            dayName: dInfo.dayName,
+            totalPnl: metrics.totalPnl,
+            charges: metrics.charges,
+            netAfterCharges: metrics.totalPnl,
+            realizedPnl: metrics.realizedPnl,
+            unrealizedPnl: metrics.unrealizedPnl,
+            equity: eq,
+            status: lbMeta.status || dayRecord.status || "RUNNING",
+            tradesCount: metrics.tradesCount,
+            winningTrades: metrics.wins,
+            losingTrades: metrics.losses,
+            winRate: metrics.winRate,
+            openPositionsCount: dayOpenPositionsCount,
+            isReal: true,
+            timestamp: Date.now()
+          };
+        }
+      } catch (err) {
+        console.warn(`[FinGroww Background] Failed fetching day metrics for ${userName}:`, err);
       }
     }
 
