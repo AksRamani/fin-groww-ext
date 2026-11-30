@@ -1,0 +1,10 @@
+{
+  "name": "fingroww-trading-extension",
+  "version": "1.1.0",
+  "description": "FinGroww Paper Trading Monitor Chrome Extension",
+  "private": true,
+  "scripts": {
+    "test": "node --test tests/utils.test.js",
+    "check": "node --check shared/utils.js && node --check background.js && node --check popup.js && node --check content.js && node --check sync_csvs_to_d_drive.js"
+  }
+}

@@ -21,6 +21,17 @@
   // Only inject in top window (not inside iframes)
   if (window.top !== window.self) return;
 
+  const {
+    API_HOSTS,
+    filterRealHistory,
+    isIndianMarketOpenNow,
+    formatInr,
+    formatPct,
+    getPositionPct,
+    sortPositions,
+    computeDailyPnlSummary: computeDailyPnlSummaryBase
+  } = globalThis.FinGrowwUtils;
+
   const STATUSBAR_CSS = `
     * {
       box-sizing: border-box !important;
@@ -1035,63 +1046,10 @@
   } catch (e) {}
   let serverMarketOpen = null;
   let cachedDailyHistory = null;
-  function filterRealHistory(history) {
-    if (!history || !history.byUser) return { byUser: {} };
-    const cleanByUser = {};
-    for (const [user, days] of Object.entries(history.byUser)) {
-      const cleanDays = {};
-      for (const [dateKey, dayRec] of Object.entries(days || {})) {
-        if (!dayRec || dayRec.isReal === false) continue;
-        const trades = Number(dayRec.tradesCount) || 0;
-        const pnl = Number(dayRec.totalPnl) || 0;
-        const realized = Number(dayRec.realizedPnl) || 0;
-        if (trades > 0 || pnl !== 0 || realized !== 0) {
-          cleanDays[dateKey] = dayRec;
-        }
-      }
-      if (Object.keys(cleanDays).length > 0) {
-        cleanByUser[user] = cleanDays;
-      }
-    }
-    return { byUser: cleanByUser };
-  }
 
   let drawerActiveTab = "positions"; // "positions" or "daily"
   let drawerDailyUser = "";
   let hasTriggeredEodCheck = false;
-
-  // Indian Market Hours (IST: Mon-Fri 9:00 AM - 3:30 PM)
-  function isIndianMarketOpenNow() {
-    try {
-      const formatter = new Intl.DateTimeFormat("en-US", {
-        timeZone: "Asia/Kolkata",
-        hour12: false,
-        weekday: "short",
-        hour: "numeric",
-        minute: "numeric",
-        second: "numeric"
-      });
-      const parts = formatter.formatToParts(new Date());
-      const map = {};
-      for (const p of parts) map[p.type] = p.value;
-      const weekday = map.weekday;
-      const isWeekday = weekday !== "Sat" && weekday !== "Sun";
-      if (!isWeekday) return false;
-      const hour = parseInt(map.hour, 10) % 24;
-      const minute = parseInt(map.minute, 10);
-      const totalMins = hour * 60 + minute;
-      // 9:00 AM (540 mins) to 3:30 PM (930 mins) IST
-      return totalMins >= 540 && totalMins < 930;
-    } catch (e) {
-      const now = new Date();
-      const utc = now.getTime() + (now.getTimezoneOffset() * 60000);
-      const ist = new Date(utc + (3600000 * 5.5));
-      const day = ist.getDay();
-      if (day === 0 || day === 6) return false;
-      const totalMins = ist.getHours() * 60 + ist.getMinutes();
-      return totalMins >= 540 && totalMins < 930;
-    }
-  }
 
   // Update visibility: hides both status bar & pill when Indian market is closed unless user enabled showAfterHours, or when pill is hidden
   function updateMarketVisibility() {
@@ -1143,54 +1101,6 @@
     } else {
       hasTriggeredEodCheck = false;
     }
-  }
-
-  // Format INR Currency
-  function formatInr(val) {
-    const num = Number(val) || 0;
-    const sign = num < 0 ? "-₹" : "₹";
-    return sign + Math.abs(num).toLocaleString("en-IN", {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2
-    });
-  }
-
-  // Format Percentage
-  function formatPct(val) {
-    const num = Number(val) || 0;
-    const sign = num > 0 ? "+" : "";
-    return `${sign}${num.toFixed(2)}%`;
-  }
-
-  // Helper to extract or calculate percentage for a position
-  function getPositionPct(pos) {
-    let pct = Number(pos.pnl_pct);
-    if (!isNaN(pct) && pct !== undefined && pct !== null) {
-      return pct;
-    }
-    const entry = Number(pos.entry_price) || 0;
-    const curr = Number(pos.current_price) || entry;
-    if (entry > 0) {
-      return pos.side === "SELL" 
-        ? ((entry - curr) / entry) * 100 
-        : ((curr - entry) / entry) * 100;
-    }
-    return 0;
-  }
-
-  // Sort open positions from highest profit to highest loss
-  function sortPositions(positions) {
-    if (!positions || !Array.isArray(positions)) return [];
-    return [...positions].sort((a, b) => {
-      const pnlA = Number(a.unrealized_pnl) || 0;
-      const pnlB = Number(b.unrealized_pnl) || 0;
-      if (pnlB !== pnlA) {
-        return pnlB - pnlA; // Highest profit first, down to largest loss
-      }
-      const pctA = getPositionPct(a);
-      const pctB = getPositionPct(b);
-      return pctB - pctA;
-    });
   }
 
   // Show Toast
@@ -1800,13 +1710,7 @@
   // Directly fetch session data for selected profile from server
   async function fetchAndApplyProfileSession(profileName) {
     if (!profileName) return;
-    const hosts = [
-      "https://api.fingroww.tech",
-      "https://fingroww-trading-y3na.onrender.com",
-      "http://127.0.0.1:8787",
-      "https://fingroww-trading.onrender.com"
-    ];
-    for (const host of hosts) {
+    for (const host of API_HOSTS) {
       try {
         const res = await fetch(`${host}/api/paper/session/state?user=${encodeURIComponent(profileName)}`);
         if (res.ok) {
@@ -1904,11 +1808,7 @@
 
   // Fetch real server profiles directly from web API with JWT Bearer auth
   async function fetchLiveProfilesList() {
-    const hosts = [
-      "https://api.fingroww.tech",
-      "https://fingroww-trading-y3na.onrender.com",
-      "http://127.0.0.1:8787"
-    ];
+    const hosts = API_HOSTS.slice(0, 3);
     let token = "";
     try {
       const st = await chrome.storage.local.get(["fg_access_token"]);
@@ -2317,139 +2217,7 @@
 
   // Compute Day-to-Day P&L Summary & Records for a specific trader profile or ALL active profiles
   function computeDailyPnlSummary(historyByUser, targetUser) {
-    let records = [];
-
-    if (targetUser === "ALL") {
-      const dateMap = {};
-      for (const [user, userDays] of Object.entries(historyByUser || {})) {
-        for (const [dateKey, dayData] of Object.entries(userDays || {})) {
-          if (!dayData || dayData.isReal === false) continue;
-          const pnl = Number(dayData.totalPnl) || 0;
-          const trades = Number(dayData.tradesCount) || 0;
-          const realized = Number(dayData.realizedPnl) || 0;
-          if (trades === 0 && pnl === 0 && realized === 0) continue;
-
-          if (!dateMap[dateKey]) {
-            dateMap[dateKey] = {
-              date: dateKey,
-              displayDate: dayData.displayDate || dateKey,
-              dayName: dayData.dayName || "",
-              totalPnl: 0,
-              charges: 0,
-              realizedPnl: 0,
-              unrealizedPnl: 0,
-              tradesCount: 0,
-              winningTrades: 0,
-              losingTrades: 0,
-              openPositionsCount: 0,
-              winningUsers: 0,
-              losingUsers: 0,
-              userBreakdown: []
-            };
-          }
-
-          const dayCharges = Number(dayData.charges) || 0;
-          dateMap[dateKey].totalPnl += pnl;
-          dateMap[dateKey].charges += dayCharges;
-          dateMap[dateKey].realizedPnl += realized;
-          dateMap[dateKey].unrealizedPnl += Number(dayData.unrealizedPnl) || 0;
-          dateMap[dateKey].tradesCount += trades;
-          dateMap[dateKey].winningTrades += Number(dayData.winningTrades) || 0;
-          dateMap[dateKey].losingTrades += Number(dayData.losingTrades) || 0;
-          dateMap[dateKey].openPositionsCount += Number(dayData.openPositionsCount) || 0;
-
-          if (pnl > 0) dateMap[dateKey].winningUsers++;
-          else if (pnl < 0) dateMap[dateKey].losingUsers++;
-
-          dateMap[dateKey].userBreakdown.push({
-            user: user,
-            pnl: pnl,
-            charges: dayCharges,
-            netAfterCharges: pnl,
-            tradesCount: trades,
-            winningTrades: Number(dayData.winningTrades) || 0,
-            losingTrades: Number(dayData.losingTrades) || 0,
-            winRate: Number(dayData.winRate) || 0,
-            status: dayData.status || (pnl >= 0 ? "PROFIT" : "LOSS")
-          });
-        }
-      }
-
-      for (const d of Object.values(dateMap)) {
-        d.userBreakdown.sort((a, b) => b.pnl - a.pnl);
-        const totalDecided = d.winningTrades + d.losingTrades;
-        d.winRate = totalDecided > 0 ? (d.winningTrades / totalDecided) * 100 : 0;
-      }
-      records = Object.values(dateMap);
-    } else {
-      if (!targetUser) {
-        const availableUsers = Object.keys(historyByUser || {});
-        targetUser = currentProfile || availableUsers[0] || "";
-      }
-
-      const userDays = (historyByUser && historyByUser[targetUser]) || {};
-      records = Object.values(userDays)
-        .filter(d => {
-          if (!d || d.isReal === false) return false;
-          const trades = Number(d.tradesCount) || 0;
-          const pnl = Number(d.totalPnl) || 0;
-          const realized = Number(d.realizedPnl) || 0;
-          return trades > 0 || pnl !== 0 || realized !== 0;
-        })
-        .map(d => ({
-          ...d,
-          user: targetUser
-        }));
-    }
-
-    records.sort((a, b) => b.date.localeCompare(a.date));
-
-    let totalProfit = 0;
-    let totalLoss = 0;
-    let netPnl = 0;
-    let winDaysCount = 0;
-    let lossDaysCount = 0;
-    let breakevenDaysCount = 0;
-    let totalTradesSum = 0;
-    let totalWinsSum = 0;
-    let totalLossesSum = 0;
-
-    for (const r of records) {
-      const pnl = Number(r.totalPnl) || 0;
-      netPnl += pnl;
-      if (pnl > 0) {
-        totalProfit += pnl;
-        winDaysCount++;
-      } else if (pnl < 0) {
-        totalLoss += Math.abs(pnl);
-        lossDaysCount++;
-      } else {
-        breakevenDaysCount++;
-      }
-      totalTradesSum += Number(r.tradesCount) || 0;
-      totalWinsSum += Number(r.winningTrades) || 0;
-      totalLossesSum += Number(r.losingTrades) || 0;
-    }
-
-    const totalTradingDays = records.length;
-    const overallWinRate = (totalWinsSum + totalLossesSum) > 0
-      ? (totalWinsSum / (totalWinsSum + totalLossesSum)) * 100
-      : (totalTradingDays > 0 ? (winDaysCount / totalTradingDays) * 100 : 0);
-
-    return {
-      records,
-      totalProfit,
-      totalLoss,
-      netPnl,
-      winDaysCount,
-      lossDaysCount,
-      breakevenDaysCount,
-      totalTradingDays,
-      totalTradesSum,
-      totalWinsSum,
-      totalLossesSum,
-      overallWinRate
-    };
+    return computeDailyPnlSummaryBase(historyByUser, targetUser, currentProfile);
   }
 
   // Render Day-to-Day Profit & Loss Tab in the Drawer

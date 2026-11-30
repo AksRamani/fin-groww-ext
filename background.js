@@ -4,12 +4,25 @@
  * Implements Stale-While-Revalidate caching: NEVER overwrites valid data with empty/stale defaults
  */
 
-const API_BASE = "https://api.fingroww.tech";
-const FALLBACK_API_BASE = "https://fingroww-trading-y3na.onrender.com";
-const LOCAL_API_BASE = "http://127.0.0.1:8787";
-const LEGACY_API_BASE = "https://fingroww-trading.onrender.com";
+importScripts("shared/utils.js");
 
-const API_HOSTS = [API_BASE, FALLBACK_API_BASE, LOCAL_API_BASE, LEGACY_API_BASE];
+const {
+  API_BASE,
+  FALLBACK_API_BASE,
+  LOCAL_API_BASE,
+  LEGACY_API_BASE,
+  API_HOSTS,
+  getIstDateInfo,
+  getIstDateKeyFromValue,
+  isIndianMarketOpenNow,
+  filterCurrentDayTradesAndPositions,
+  computeDailyMetricsFromTrades,
+  sortPositions,
+  escapeCsvCell,
+  buildProfileTradesCsv,
+  getTradesSignature,
+  isResponseScopedToDifferentProfile
+} = self.FinGrowwUtils;
 
 let currentProfile = "Aks-new-55k";
 let isSyncing = false;
@@ -29,119 +42,6 @@ let dailyPnlHistory = {
   lastUpdated: Date.now(),
   byUser: {}
 };
-
-function getIstDateInfo(d = new Date()) {
-  try {
-    const dateKey = new Intl.DateTimeFormat("en-CA", {
-      timeZone: "Asia/Kolkata",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit"
-    }).format(d);
-    const displayDate = new Intl.DateTimeFormat("en-GB", {
-      timeZone: "Asia/Kolkata",
-      day: "2-digit",
-      month: "short",
-      year: "numeric"
-    }).format(d);
-    const dayName = new Intl.DateTimeFormat("en-GB", {
-      timeZone: "Asia/Kolkata",
-      weekday: "short"
-    }).format(d);
-    return { dateKey, displayDate, dayName };
-  } catch (e) {
-    const iso = d.toISOString().slice(0, 10);
-    return { dateKey: iso, displayDate: iso, dayName: "" };
-  }
-}
-
-// Extract YYYY-MM-DD (IST) from any trade/position timestamp string or epoch
-function getIstDateKeyFromValue(val) {
-  if (val === undefined || val === null || val === "") return "";
-  if (typeof val === "number") {
-    const ms = val < 1e12 ? val * 1000 : val;
-    const d = new Date(ms);
-    if (!isNaN(d.getTime())) return getIstDateInfo(d).dateKey;
-    return "";
-  }
-  const str = String(val).trim();
-  if (!str) return "";
-  if (/^\d{4}-\d{2}-\d{2}T.*(Z|[+-]\d{2}:?\d{2})$/i.test(str)) {
-    const d = new Date(str);
-    if (!isNaN(d.getTime())) return getIstDateInfo(d).dateKey;
-  }
-  const isoMatch = str.match(/^(\d{4}-\d{2}-\d{2})/);
-  if (isoMatch) {
-    return isoMatch[1];
-  }
-  const dmyMatch = str.match(/^(\d{2})[-/](\d{2})[-/](\d{4})/);
-  if (dmyMatch) {
-    return `${dmyMatch[3]}-${dmyMatch[2]}-${dmyMatch[1]}`;
-  }
-  const parsed = new Date(str);
-  if (!isNaN(parsed.getTime())) {
-    return getIstDateInfo(parsed).dateKey;
-  }
-  return "";
-}
-
-// Filter closed trades and open positions strictly to a single IST date (current day)
-function filterCurrentDayTradesAndPositions(closedTrades = [], openPositions = [], targetDateKey = getIstDateInfo().dateKey) {
-  const dayClosedTrades = (Array.isArray(closedTrades) ? closedTrades : []).filter((t) => {
-    const dKey = getIstDateKeyFromValue(t.exit_time || t.closed_at || t.entry_time || t.market_data_timestamp);
-    return dKey === targetDateKey;
-  });
-
-  const dayOpenPositions = (Array.isArray(openPositions) ? openPositions : []).filter((pos) => {
-    const dKey = getIstDateKeyFromValue(pos.entry_time || pos.entry_timestamp || pos.last_updated);
-    return dKey === targetDateKey;
-  });
-
-  return { dayClosedTrades, dayOpenPositions };
-}
-
-// Compute exact current-day P&L, total trades, brokerage/charges, and win/loss stats
-function computeDailyMetricsFromTrades(dayClosedTrades = [], dayOpenPositions = []) {
-  let realizedPnl = 0;
-  let closedCharges = 0;
-  let wins = 0;
-  let losses = 0;
-
-  for (const t of dayClosedTrades) {
-    const net = Number(t.net_pnl) || 0;
-    const chg = Number(t.charges) || 0;
-    realizedPnl += net;
-    closedCharges += chg;
-    const isWin = t.is_win !== undefined ? Boolean(t.is_win) : net > 0;
-    if (isWin) wins++;
-    else if (net < 0) losses++;
-  }
-
-  let unrealizedPnl = 0;
-  let openCharges = 0;
-  for (const pos of dayOpenPositions) {
-    unrealizedPnl += Number(pos.unrealized_pnl) || 0;
-    openCharges += Number(pos.total_charges || pos.entry_charges) || 0;
-  }
-
-  const charges = closedCharges + openCharges;
-  const totalPnl = realizedPnl + unrealizedPnl;
-  const tradesCount = dayClosedTrades.length + dayOpenPositions.length;
-  const winRate = (wins + losses) > 0 ? (wins / (wins + losses)) * 100 : 0;
-
-  return {
-    totalPnl: Number(totalPnl.toFixed(2)),
-    realizedPnl: Number(realizedPnl.toFixed(2)),
-    unrealizedPnl: Number(unrealizedPnl.toFixed(2)),
-    charges: Number(charges.toFixed(2)),
-    tradesCount,
-    closedCount: dayClosedTrades.length,
-    openCount: dayOpenPositions.length,
-    wins,
-    losses,
-    winRate
-  };
-}
 
 let todayClosedCache = {};
 
@@ -172,35 +72,6 @@ async function getTodayMetricsForProfile(profileName, activePositions = [], forc
     : [];
   const { dayOpenPositions } = filterCurrentDayTradesAndPositions([], activePositions, todayKey);
   return computeDailyMetricsFromTrades(dayClosedTrades, dayOpenPositions);
-}
-
-// Build a deterministic signature of trade IDs to detect when backend scopes /api/paper/trades to the logged-in user
-function getTradesSignature(closedTrades = [], openPositions = []) {
-  const ids = [];
-  for (const t of closedTrades) {
-    if (t && t.trade_id) ids.push(String(t.trade_id));
-  }
-  for (const p of openPositions) {
-    if (p && p.trade_id) ids.push(String(p.trade_id));
-  }
-  if (ids.length === 0) return "";
-  ids.sort();
-  return ids.join("|");
-}
-
-function isResponseScopedToDifferentProfile(requestedUser, sessionRes, rawClosedTrades, rawOpenPositions, seenTradeSigs) {
-  const returnedUser = sessionRes?.user_name || sessionRes?.account?.user_name || "";
-  if (returnedUser && returnedUser.trim().toLowerCase() !== requestedUser.trim().toLowerCase()) {
-    return true;
-  }
-  const sig = getTradesSignature(rawClosedTrades, rawOpenPositions);
-  if (sig && seenTradeSigs.has(sig)) {
-    return true;
-  }
-  if (sig) {
-    seenTradeSigs.add(sig);
-  }
-  return false;
 }
 
 // Clean daily P&L history to ensure ONLY real server profiles and real sessions are kept
@@ -368,21 +239,6 @@ chrome.storage.local.get(["fg_profile_caches", "fg_selected_profile", "fg_daily_
   }
   cleanDailyPnlHistory(res?.fg_profiles_cache || []);
 });
-
-// Sort positions from highest profit to highest loss
-function sortPositions(positions) {
-  if (!positions || !Array.isArray(positions)) return [];
-  return [...positions].sort((a, b) => {
-    const pnlA = Number(a.unrealized_pnl) || 0;
-    const pnlB = Number(b.unrealized_pnl) || 0;
-    if (pnlB !== pnlA) {
-      return pnlB - pnlA; // Highest profit first, down to largest loss
-    }
-    const pctA = Number(a.pnl_pct) || 0;
-    const pctB = Number(b.pnl_pct) || 0;
-    return pctB - pctA;
-  });
-}
 
 // Auth Token Management (JWT Bearer + Auto-Refresh)
 let authAccessToken = "";
@@ -559,38 +415,6 @@ chrome.storage.local.get(["fg_show_after_hours"]).then(res => {
     showAfterHours = res.fg_show_after_hours === true;
   }
 }).catch(() => {});
-
-// Calculate Indian market hours locally (IST: Mon-Fri 9:00 AM - 3:30 PM)
-function isIndianMarketOpenNow() {
-  try {
-    const formatter = new Intl.DateTimeFormat("en-US", {
-      timeZone: "Asia/Kolkata",
-      hour12: false,
-      weekday: "short",
-      hour: "numeric",
-      minute: "numeric",
-      second: "numeric"
-    });
-    const parts = formatter.formatToParts(new Date());
-    const map = {};
-    for (const p of parts) map[p.type] = p.value;
-    const weekday = map.weekday;
-    const isWeekday = weekday !== "Sat" && weekday !== "Sun";
-    if (!isWeekday) return false;
-    const hour = parseInt(map.hour, 10) % 24;
-    const minute = parseInt(map.minute, 10);
-    const totalMins = hour * 60 + minute;
-    return totalMins >= 540 && totalMins < 930;
-  } catch (e) {
-    const now = new Date();
-    const utc = now.getTime() + (now.getTimezoneOffset() * 60000);
-    const ist = new Date(utc + (3600000 * 5.5));
-    const day = ist.getDay();
-    if (day === 0 || day === 6) return false;
-    const totalMins = ist.getHours() * 60 + ist.getMinutes();
-    return totalMins >= 540 && totalMins < 930;
-  }
-}
 
 // Multi-profile session state synchronization
 let lastMultiProfileSyncTime = 0;
@@ -1013,16 +837,6 @@ async function checkEndOfDayAutoSync(force = false) {
   }
 }
 
-// Helper to escape values for CSV
-function escapeCsvCell(val) {
-  if (val === null || val === undefined) return "";
-  const s = String(val).replace(/\r?\n/g, " ").trim();
-  if (s.includes(",") || s.includes('"')) {
-    return '"' + s.replace(/"/g, '""') + '"';
-  }
-  return s;
-}
-
 // Convert UTF-8 string to base64 Data URL for chrome.downloads
 function csvStringToDataUrl(csvText) {
   // Add UTF-8 BOM so Excel properly opens rupee symbols and special characters
@@ -1039,7 +853,7 @@ function csvStringToDataUrl(csvText) {
 // Attempt direct save to D:\Tred CSVs via local helper (port 8787)
 async function trySaveCsvToLocalServer(filename, csvContent) {
   try {
-    const res = await fetch("http://127.0.0.1:8787/api/save-trades-csv", {
+    const res = await fetch(`${LOCAL_API_BASE}/api/save-trades-csv`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -1059,130 +873,6 @@ async function trySaveCsvToLocalServer(filename, csvContent) {
     // Local server not running or unreachable
   }
   return false;
-}
-
-// Helper to build CSV structure and rows for trade details (closed trades + active positions)
-function buildProfileTradesCsv(targetProfile, closedTrades = [], openPositions = []) {
-  const headers = [
-    "Trade ID",
-    "Trader Profile",
-    "Symbol",
-    "Instrument Name",
-    "Instrument Type",
-    "Side",
-    "Status",
-    "Quantity",
-    "Entry Price (INR)",
-    "Exit / Current Price (INR)",
-    "Target Price (INR)",
-    "Stop Loss (INR)",
-    "Gross P&L (INR)",
-    "Charges (INR)",
-    "Net P&L (INR)",
-    "Return %",
-    "Outcome",
-    "Exit Reason",
-    "Entry Time",
-    "Exit Time",
-    "Holding Duration",
-    "Strategy",
-    "Trailing State",
-    "Slippage (INR)",
-    "Allocated Margin (INR)",
-    "Expiry Date",
-    "Signal Rationale"
-  ];
-
-  const rawRows = [];
-
-  // 1. Append closed trades
-  for (const t of closedTrades) {
-    const net = Number(t.net_pnl) || 0;
-    const gross = Number(t.gross_pnl) || 0;
-    const charges = Number(t.charges) || 0;
-    const retPct = Number(t.return_pct) || 0;
-    const isWin = t.is_win !== undefined ? t.is_win : net > 0;
-    const outcome = isWin ? "WIN" : (net < 0 ? "LOSS" : "BREAKEVEN");
-    const exitReason = t.exit_reason || "MANUAL_EXIT";
-
-    rawRows.push([
-      escapeCsvCell(t.trade_id || ""),
-      escapeCsvCell(targetProfile),
-      escapeCsvCell(t.symbol || ""),
-      escapeCsvCell(t.name || t.symbol || ""),
-      escapeCsvCell(t.instrument_type || "STOCK_OPTIONS"),
-      escapeCsvCell(t.side || "BUY"),
-      escapeCsvCell("CLOSED"),
-      escapeCsvCell(t.quantity || 0),
-      escapeCsvCell(Number(t.entry_price || 0).toFixed(2)),
-      escapeCsvCell(Number(t.exit_price || 0).toFixed(2)),
-      escapeCsvCell(Number(t.target_price || 0).toFixed(2)),
-      escapeCsvCell(Number(t.stop_loss || 0).toFixed(2)),
-      escapeCsvCell(gross.toFixed(2)),
-      escapeCsvCell(charges.toFixed(2)),
-      escapeCsvCell(net.toFixed(2)),
-      escapeCsvCell(retPct.toFixed(2) + "%"),
-      escapeCsvCell(outcome),
-      escapeCsvCell(exitReason),
-      escapeCsvCell(t.entry_time || ""),
-      escapeCsvCell(t.exit_time || t.closed_at || ""),
-      escapeCsvCell(t.holding_duration_str || (t.holding_seconds ? `${t.holding_seconds}s` : "")),
-      escapeCsvCell(t.strategy || ""),
-      escapeCsvCell(t.trailing_state || ""),
-      escapeCsvCell(Number(t.slippage || 0).toFixed(2)),
-      escapeCsvCell(Number(t.allocated_margin || t.used_amount || 0).toFixed(2)),
-      escapeCsvCell(t.expiry_date || t.expiry_label || ""),
-      escapeCsvCell(t.signal_rationale || "")
-    ]);
-  }
-
-  // 2. Append active open positions
-  for (const pos of openPositions) {
-    const unPnl = Number(pos.unrealized_pnl) || 0;
-    const pnlPct = Number(pos.pnl_pct) || 0;
-    const outcome = unPnl > 0 ? "UNREALIZED_WIN" : (unPnl < 0 ? "UNREALIZED_LOSS" : "OPEN");
-
-    rawRows.push([
-      escapeCsvCell(pos.trade_id || ""),
-      escapeCsvCell(targetProfile),
-      escapeCsvCell(pos.symbol || ""),
-      escapeCsvCell(pos.name || pos.symbol || ""),
-      escapeCsvCell(pos.instrument_type || "STOCK_OPTIONS"),
-      escapeCsvCell(pos.side || "BUY"),
-      escapeCsvCell("OPEN"),
-      escapeCsvCell(pos.quantity || 0),
-      escapeCsvCell(Number(pos.entry_price || 0).toFixed(2)),
-      escapeCsvCell(Number(pos.current_price || pos.ltp || pos.entry_price || 0).toFixed(2)),
-      escapeCsvCell(Number(pos.target_price || 0).toFixed(2)),
-      escapeCsvCell(Number(pos.stop_loss || 0).toFixed(2)),
-      escapeCsvCell(unPnl.toFixed(2)),
-      escapeCsvCell(Number(pos.total_charges || pos.entry_charges || 0).toFixed(2)),
-      escapeCsvCell(unPnl.toFixed(2)),
-      escapeCsvCell(pnlPct.toFixed(2) + "%"),
-      escapeCsvCell(outcome),
-      escapeCsvCell(pos.exit_reason || "OPEN_POSITION"),
-      escapeCsvCell(pos.entry_time || ""),
-      escapeCsvCell("-"),
-      escapeCsvCell(pos.holding_duration_display || "-"),
-      escapeCsvCell(pos.strategy || ""),
-      escapeCsvCell(pos.trailing_state || ""),
-      escapeCsvCell(Number(pos.slippage || 0).toFixed(2)),
-      escapeCsvCell(Number(pos.allocated_margin || pos.used_amount || 0).toFixed(2)),
-      escapeCsvCell(pos.expiry_date || pos.expiry_label || ""),
-      escapeCsvCell(pos.signal_rationale || "")
-    ]);
-  }
-
-  const csvContent = [headers.join(","), ...rawRows.map(r => r.join(","))].join("\r\n");
-
-  return {
-    headers,
-    rawRows,
-    csvContent,
-    totalTradesCount: rawRows.length,
-    closedCount: closedTrades.length,
-    openCount: openPositions.length
-  };
 }
 
 // Export complete trade details for a specific trader profile (supports 150+ trades, profit, loss, exit reason, prices)

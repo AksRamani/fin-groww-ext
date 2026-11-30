@@ -3,11 +3,18 @@
  * Real-time synchronization with background service worker & open tabs
  */
 
-const API_HOSTS = [
-  "https://api.fingroww.tech",
-  "https://fingroww-trading-y3na.onrender.com",
-  "http://127.0.0.1:8787"
-];
+const {
+  API_HOSTS,
+  getIstDateInfo,
+  isIndianMarketOpenNow,
+  filterCurrentDayTradesAndPositions,
+  computeDailyMetricsFromTrades,
+  filterRealHistory,
+  computeDailyPnlSummary: computeDailyPnlSummaryBase,
+  sortPositions,
+  formatInr,
+  escapeCsvCell
+} = window.FinGrowwUtils;
 
 let popupRefreshPromise = null;
 
@@ -103,42 +110,6 @@ let cachedProfiles = [];
 let cachedDailyHistory = null;
 let selectedDailyUser = "";
 let activeTab = "positions";
-
-function filterRealHistory(history) {
-  if (!history || !history.byUser) return { byUser: {} };
-  const cleanByUser = {};
-  for (const [user, days] of Object.entries(history.byUser)) {
-    const cleanDays = {};
-    for (const [dateKey, dayRec] of Object.entries(days || {})) {
-      if (!dayRec || dayRec.isReal === false) continue;
-      const trades = Number(dayRec.tradesCount) || 0;
-      const pnl = Number(dayRec.totalPnl) || 0;
-      const realized = Number(dayRec.realizedPnl) || 0;
-      if (trades > 0 || pnl !== 0 || realized !== 0) {
-        cleanDays[dateKey] = dayRec;
-      }
-    }
-    if (Object.keys(cleanDays).length > 0) {
-      cleanByUser[user] = cleanDays;
-    }
-  }
-  return { byUser: cleanByUser };
-}
-
-// Currency formatting
-function formatInr(val) {
-  const num = Number(val) || 0;
-  const sign = num < 0 ? "-" : "";
-  const abs = Math.abs(num);
-  return (
-    sign +
-    "₹" +
-    abs.toLocaleString("en-IN", {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    })
-  );
-}
 
 // Update popup UI with latest synchronized data (Stale-While-Revalidate)
 function updatePopupUi(payload) {
@@ -338,21 +309,6 @@ function updatePopupUi(payload) {
     });
 }
 
-// Sort positions from highest profit to highest loss
-function sortPositions(positions) {
-  if (!positions || !Array.isArray(positions)) return [];
-  return [...positions].sort((a, b) => {
-    const pnlA = Number(a.unrealized_pnl) || 0;
-    const pnlB = Number(b.unrealized_pnl) || 0;
-    if (pnlB !== pnlA) {
-      return pnlB - pnlA; // Highest profit first, down to largest loss
-    }
-    const pctA = Number(a.pnl_pct) || 0;
-    const pctB = Number(b.pnl_pct) || 0;
-    return pctB - pctA;
-  });
-}
-
 // Render Positions Cards with Individual Exit Button
 function renderPositionsList(positions, flashMap) {
   const container = document.getElementById("positionsList");
@@ -462,38 +418,8 @@ function updateMarketStatusIndicator(isOpenFromServer) {
   const textEl = document.getElementById("marketStatusText");
   if (!descEl || !textEl) return;
 
-  let isLocalOpen = false;
-  try {
-    const formatter = new Intl.DateTimeFormat("en-US", {
-      timeZone: "Asia/Kolkata",
-      hour12: false,
-      weekday: "short",
-      hour: "numeric",
-      minute: "numeric",
-      second: "numeric",
-    });
-    const parts = formatter.formatToParts(new Date());
-    const map = {};
-    for (const p of parts) map[p.type] = p.value;
-    const weekday = map.weekday;
-    const isWeekday = weekday !== "Sat" && weekday !== "Sun";
-    if (isWeekday) {
-      const hour = parseInt(map.hour, 10) % 24;
-      const minute = parseInt(map.minute, 10);
-      const totalMins = hour * 60 + minute;
-      isLocalOpen = totalMins >= 540 && totalMins < 930;
-    }
-  } catch (e) {
-    const now = new Date();
-    const utc = now.getTime() + now.getTimezoneOffset() * 60000;
-    const ist = new Date(utc + 3600000 * 5.5);
-    const day = ist.getDay();
-    const totalMins = ist.getHours() * 60 + ist.getMinutes();
-    isLocalOpen = day >= 1 && day <= 5 && totalMins >= 540 && totalMins < 930;
-  }
-
   // Strictly closed past 3:30 PM IST or weekends; during hours, respect backend closed (holiday)
-  const isOpen = isLocalOpen && isOpenFromServer !== false;
+  const isOpen = isIndianMarketOpenNow() && isOpenFromServer !== false;
 
   if (isOpen) {
     descEl.className = "setting-desc market-open";
@@ -506,145 +432,7 @@ function updateMarketStatusIndicator(isOpenFromServer) {
 
 // Compute Day-to-Day P&L Summary & Records for a specific trader profile or ALL active profiles
 function computeDailyPnlSummary(historyByUser, targetUser) {
-  let records = [];
-
-  if (targetUser === "ALL") {
-    const dateMap = {};
-    for (const [user, userDays] of Object.entries(historyByUser || {})) {
-      for (const [dateKey, dayData] of Object.entries(userDays || {})) {
-        if (!dayData || dayData.isReal === false) continue;
-        const pnl = Number(dayData.totalPnl) || 0;
-        const trades = Number(dayData.tradesCount) || 0;
-        const realized = Number(dayData.realizedPnl) || 0;
-        if (trades === 0 && pnl === 0 && realized === 0) continue;
-
-        if (!dateMap[dateKey]) {
-          dateMap[dateKey] = {
-            date: dateKey,
-            displayDate: dayData.displayDate || dateKey,
-            dayName: dayData.dayName || "",
-            totalPnl: 0,
-            charges: 0,
-            realizedPnl: 0,
-            unrealizedPnl: 0,
-            tradesCount: 0,
-            winningTrades: 0,
-            losingTrades: 0,
-            openPositionsCount: 0,
-            winningUsers: 0,
-            losingUsers: 0,
-            userBreakdown: [],
-          };
-        }
-
-        const dayCharges = Number(dayData.charges) || 0;
-        dateMap[dateKey].totalPnl += pnl;
-        dateMap[dateKey].charges += dayCharges;
-        dateMap[dateKey].realizedPnl += realized;
-        dateMap[dateKey].unrealizedPnl += Number(dayData.unrealizedPnl) || 0;
-        dateMap[dateKey].tradesCount += trades;
-        dateMap[dateKey].winningTrades += Number(dayData.winningTrades) || 0;
-        dateMap[dateKey].losingTrades += Number(dayData.losingTrades) || 0;
-        dateMap[dateKey].openPositionsCount +=
-          Number(dayData.openPositionsCount) || 0;
-
-        if (pnl > 0) dateMap[dateKey].winningUsers++;
-        else if (pnl < 0) dateMap[dateKey].losingUsers++;
-
-        dateMap[dateKey].userBreakdown.push({
-          user: user,
-          pnl: pnl,
-          charges: dayCharges,
-          netAfterCharges: pnl,
-          tradesCount: trades,
-          winningTrades: Number(dayData.winningTrades) || 0,
-          losingTrades: Number(dayData.losingTrades) || 0,
-          winRate: Number(dayData.winRate) || 0,
-          status: dayData.status || (pnl >= 0 ? "PROFIT" : "LOSS"),
-        });
-      }
-    }
-
-    // Sort breakdown within each day by P&L descending
-    for (const d of Object.values(dateMap)) {
-      d.userBreakdown.sort((a, b) => b.pnl - a.pnl);
-      const totalDecided = d.winningTrades + d.losingTrades;
-      d.winRate = totalDecided > 0 ? (d.winningTrades / totalDecided) * 100 : 0;
-    }
-    records = Object.values(dateMap);
-  } else {
-    if (!targetUser) {
-      const availableUsers = Object.keys(historyByUser || {});
-      targetUser = currentProfile || availableUsers[0] || "";
-    }
-
-    const userDays = (historyByUser && historyByUser[targetUser]) || {};
-    records = Object.values(userDays)
-      .filter((d) => {
-        if (!d || d.isReal === false) return false;
-        const trades = Number(d.tradesCount) || 0;
-        const pnl = Number(d.totalPnl) || 0;
-        const realized = Number(d.realizedPnl) || 0;
-        return trades > 0 || pnl !== 0 || realized !== 0;
-      })
-      .map((d) => ({
-        ...d,
-        user: targetUser,
-      }));
-  }
-
-  // Sort descending by date (newest session first)
-  records.sort((a, b) => b.date.localeCompare(a.date));
-
-  let totalProfit = 0;
-  let totalLoss = 0;
-  let netPnl = 0;
-  let winDaysCount = 0;
-  let lossDaysCount = 0;
-  let breakevenDaysCount = 0;
-  let totalTradesSum = 0;
-  let totalWinsSum = 0;
-  let totalLossesSum = 0;
-
-  for (const r of records) {
-    const pnl = Number(r.totalPnl) || 0;
-    netPnl += pnl;
-    if (pnl > 0) {
-      totalProfit += pnl;
-      winDaysCount++;
-    } else if (pnl < 0) {
-      totalLoss += Math.abs(pnl);
-      lossDaysCount++;
-    } else {
-      breakevenDaysCount++;
-    }
-    totalTradesSum += Number(r.tradesCount) || 0;
-    totalWinsSum += Number(r.winningTrades) || 0;
-    totalLossesSum += Number(r.losingTrades) || 0;
-  }
-
-  const totalTradingDays = records.length;
-  const overallWinRate =
-    totalWinsSum + totalLossesSum > 0
-      ? (totalWinsSum / (totalWinsSum + totalLossesSum)) * 100
-      : totalTradingDays > 0
-        ? (winDaysCount / totalTradingDays) * 100
-        : 0;
-
-  return {
-    records,
-    totalProfit,
-    totalLoss,
-    netPnl,
-    winDaysCount,
-    lossDaysCount,
-    breakevenDaysCount,
-    totalTradingDays,
-    totalTradesSum,
-    totalWinsSum,
-    totalLossesSum,
-    overallWinRate,
-  };
+  return computeDailyPnlSummaryBase(historyByUser, targetUser, currentProfile);
 }
 
 // Render Day-to-Day Profit & Loss View (Supporting both ALL Active Profiles and Individual Profile)
@@ -992,16 +780,6 @@ function exportDailyPnlToCsv() {
   URL.revokeObjectURL(url);
 }
 
-// Helper to escape values for CSV
-function escapeCsvCell(val) {
-  if (val === null || val === undefined) return "";
-  const s = String(val).replace(/\r?\n/g, " ").trim();
-  if (s.includes(",") || s.includes('"')) {
-    return '"' + s.replace(/"/g, '""') + '"';
-  }
-  return s;
-}
-
 // Download CSV content via browser Blob & <a> element
 function triggerBrowserDownload(csvText, filename) {
   const bom = "\uFEFF";
@@ -1014,274 +792,6 @@ function triggerBrowserDownload(csvText, filename) {
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
-}
-
-// IST Date helpers for strict current-day filtering (prevents multi-day carryforward data in CSV/Sheet)
-function getIstDateInfoPopup(d = new Date()) {
-  try {
-    const dateKey = new Intl.DateTimeFormat("en-CA", {
-      timeZone: "Asia/Kolkata",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).format(d);
-    const displayDate = new Intl.DateTimeFormat("en-GB", {
-      timeZone: "Asia/Kolkata",
-      day: "2-digit",
-      month: "short",
-      year: "numeric",
-    }).format(d);
-    const dayName = new Intl.DateTimeFormat("en-GB", {
-      timeZone: "Asia/Kolkata",
-      weekday: "short",
-    }).format(d);
-    return { dateKey, displayDate, dayName };
-  } catch (e) {
-    const iso = d.toISOString().slice(0, 10);
-    return { dateKey: iso, displayDate: iso, dayName: "" };
-  }
-}
-
-function getIstDateKeyFromValuePopup(val) {
-  if (val === undefined || val === null || val === "") return "";
-  if (typeof val === "number") {
-    const ms = val < 1e12 ? val * 1000 : val;
-    const d = new Date(ms);
-    if (!isNaN(d.getTime())) return getIstDateInfoPopup(d).dateKey;
-    return "";
-  }
-  const str = String(val).trim();
-  if (!str) return "";
-  if (/^\d{4}-\d{2}-\d{2}T.*(Z|[+-]\d{2}:?\d{2})$/i.test(str)) {
-    const d = new Date(str);
-    if (!isNaN(d.getTime())) return getIstDateInfoPopup(d).dateKey;
-  }
-  const isoMatch = str.match(/^(\d{4}-\d{2}-\d{2})/);
-  if (isoMatch) return isoMatch[1];
-  const dmyMatch = str.match(/^(\d{2})[-/](\d{2})[-/](\d{4})/);
-  if (dmyMatch) return `${dmyMatch[3]}-${dmyMatch[2]}-${dmyMatch[1]}`;
-  const parsed = new Date(str);
-  if (!isNaN(parsed.getTime())) return getIstDateInfoPopup(parsed).dateKey;
-  return "";
-}
-
-function filterCurrentDayTradesPopup(closedTrades = [], openPositions = [], targetDateKey = getIstDateInfoPopup().dateKey) {
-  const dayClosedTrades = (Array.isArray(closedTrades) ? closedTrades : []).filter((t) => {
-    const dKey = getIstDateKeyFromValuePopup(t.exit_time || t.closed_at || t.entry_time || t.market_data_timestamp);
-    return dKey === targetDateKey;
-  });
-  const dayOpenPositions = (Array.isArray(openPositions) ? openPositions : []).filter((pos) => {
-    const dKey = getIstDateKeyFromValuePopup(pos.entry_time || pos.entry_timestamp || pos.last_updated);
-    return dKey === targetDateKey;
-  });
-  return { dayClosedTrades, dayOpenPositions };
-}
-
-function computeDailyMetricsPopup(dayClosedTrades = [], dayOpenPositions = []) {
-  let realizedPnl = 0;
-  let closedCharges = 0;
-  let wins = 0;
-  let losses = 0;
-  for (const t of dayClosedTrades) {
-    const net = Number(t.net_pnl) || 0;
-    realizedPnl += net;
-    closedCharges += Number(t.charges) || 0;
-    const isWin = t.is_win !== undefined ? Boolean(t.is_win) : net > 0;
-    if (isWin) wins++;
-    else if (net < 0) losses++;
-  }
-  let unrealizedPnl = 0;
-  let openCharges = 0;
-  for (const pos of dayOpenPositions) {
-    unrealizedPnl += Number(pos.unrealized_pnl) || 0;
-    openCharges += Number(pos.total_charges || pos.entry_charges) || 0;
-  }
-  const charges = closedCharges + openCharges;
-  const totalPnl = realizedPnl + unrealizedPnl;
-  const tradesCount = dayClosedTrades.length + dayOpenPositions.length;
-  const winRate = wins + losses > 0 ? (wins / (wins + losses)) * 100 : 0;
-  return {
-    totalPnl: Number(totalPnl.toFixed(2)),
-    realizedPnl: Number(realizedPnl.toFixed(2)),
-    unrealizedPnl: Number(unrealizedPnl.toFixed(2)),
-    charges: Number(charges.toFixed(2)),
-    tradesCount,
-    wins,
-    losses,
-    winRate,
-  };
-}
-
-// Direct client fetch fallback to export trades CSV if background worker is asleep
-async function directFetchAndExportCsv(targetProfile) {
-  const alertBox = document.getElementById("tradesExportAlertMsg");
-  const [tradesData, sessionData] = await Promise.all([
-    popupAuthFetch(`/api/paper/trades?user=${encodeURIComponent(targetProfile)}&limit=10000`),
-    popupAuthFetch(`/api/paper/session/state?user=${encodeURIComponent(targetProfile)}`),
-  ]);
-
-  const { dateKey: todayIso } = getIstDateInfoPopup();
-  const rawClosedTrades =
-    tradesData && Array.isArray(tradesData.trades) ? tradesData.trades : [];
-  const rawOpenPositions =
-    sessionData && Array.isArray(sessionData.active_positions)
-      ? sessionData.active_positions
-      : [];
-
-  const { dayClosedTrades: closedTrades, dayOpenPositions: openPositions } =
-    filterCurrentDayTradesPopup(rawClosedTrades, rawOpenPositions, todayIso);
-
-  if (closedTrades.length === 0 && openPositions.length === 0) {
-    if (alertBox) {
-      alertBox.className = "trades-export-msg error";
-      alertBox.textContent = `No trade records found for "${targetProfile}" on ${todayIso}.`;
-      alertBox.style.display = "block";
-    }
-    return;
-  }
-  const headers = [
-    "Trade ID",
-    "Trader Profile",
-    "Symbol",
-    "Instrument Name",
-    "Instrument Type",
-    "Side",
-    "Status",
-    "Quantity",
-    "Entry Price (INR)",
-    "Exit / Current Price (INR)",
-    "Target Price (INR)",
-    "Stop Loss (INR)",
-    "Gross P&L (INR)",
-    "Charges (INR)",
-    "Net P&L (INR)",
-    "Return %",
-    "Outcome",
-    "Exit Reason",
-    "Entry Time",
-    "Exit Time",
-    "Holding Duration",
-    "Strategy",
-    "Trailing State",
-    "Slippage (INR)",
-    "Allocated Margin (INR)",
-    "Expiry Date",
-    "Signal Rationale",
-  ];
-
-  const rows = [headers.join(",")];
-  for (const t of closedTrades) {
-    const net = Number(t.net_pnl) || 0;
-    const gross = Number(t.gross_pnl) || 0;
-    const charges = Number(t.charges) || 0;
-    const retPct = Number(t.return_pct) || 0;
-    const outcome = net > 0 ? "WIN" : net < 0 ? "LOSS" : "BREAKEVEN";
-    rows.push(
-      [
-        escapeCsvCell(t.trade_id || ""),
-        escapeCsvCell(targetProfile),
-        escapeCsvCell(t.symbol || ""),
-        escapeCsvCell(t.name || t.symbol || ""),
-        escapeCsvCell(t.instrument_type || "STOCK_OPTIONS"),
-        escapeCsvCell(t.side || "BUY"),
-        escapeCsvCell("CLOSED"),
-        escapeCsvCell(t.quantity || 0),
-        escapeCsvCell(Number(t.entry_price || 0).toFixed(2)),
-        escapeCsvCell(Number(t.exit_price || 0).toFixed(2)),
-        escapeCsvCell(Number(t.target_price || 0).toFixed(2)),
-        escapeCsvCell(Number(t.stop_loss || 0).toFixed(2)),
-        escapeCsvCell(gross.toFixed(2)),
-        escapeCsvCell(charges.toFixed(2)),
-        escapeCsvCell(net.toFixed(2)),
-        escapeCsvCell(retPct.toFixed(2) + "%"),
-        escapeCsvCell(outcome),
-        escapeCsvCell(t.exit_reason || "MANUAL_EXIT"),
-        escapeCsvCell(t.entry_time || ""),
-        escapeCsvCell(t.exit_time || t.closed_at || ""),
-        escapeCsvCell(t.holding_duration_str || ""),
-        escapeCsvCell(t.strategy || ""),
-        escapeCsvCell(t.trailing_state || ""),
-        escapeCsvCell(Number(t.slippage || 0).toFixed(2)),
-        escapeCsvCell(
-          Number(t.allocated_margin || t.used_amount || 0).toFixed(2),
-        ),
-        escapeCsvCell(t.expiry_date || t.expiry_label || ""),
-        escapeCsvCell(t.signal_rationale || ""),
-      ].join(","),
-    );
-  }
-
-  for (const pos of openPositions) {
-    const unPnl = Number(pos.unrealized_pnl) || 0;
-    const pnlPct = Number(pos.pnl_pct) || 0;
-    const outcome =
-      unPnl > 0 ? "UNREALIZED_WIN" : unPnl < 0 ? "UNREALIZED_LOSS" : "OPEN";
-    rows.push(
-      [
-        escapeCsvCell(pos.trade_id || ""),
-        escapeCsvCell(targetProfile),
-        escapeCsvCell(pos.symbol || ""),
-        escapeCsvCell(pos.name || pos.symbol || ""),
-        escapeCsvCell(pos.instrument_type || "STOCK_OPTIONS"),
-        escapeCsvCell(pos.side || "BUY"),
-        escapeCsvCell("OPEN"),
-        escapeCsvCell(pos.quantity || 0),
-        escapeCsvCell(Number(pos.entry_price || 0).toFixed(2)),
-        escapeCsvCell(
-          Number(pos.current_price || pos.ltp || pos.entry_price || 0).toFixed(
-            2,
-          ),
-        ),
-        escapeCsvCell(Number(pos.target_price || 0).toFixed(2)),
-        escapeCsvCell(Number(pos.stop_loss || 0).toFixed(2)),
-        escapeCsvCell(unPnl.toFixed(2)),
-        escapeCsvCell(
-          Number(pos.total_charges || pos.entry_charges || 0).toFixed(2),
-        ),
-        escapeCsvCell(unPnl.toFixed(2)),
-        escapeCsvCell(pnlPct.toFixed(2) + "%"),
-        escapeCsvCell(outcome),
-        escapeCsvCell("OPEN_POSITION"),
-        escapeCsvCell(pos.entry_time || ""),
-        escapeCsvCell("-"),
-        escapeCsvCell(pos.holding_duration_display || "-"),
-        escapeCsvCell(pos.strategy || ""),
-        escapeCsvCell(pos.trailing_state || ""),
-        escapeCsvCell(Number(pos.slippage || 0).toFixed(2)),
-        escapeCsvCell(
-          Number(pos.allocated_margin || pos.used_amount || 0).toFixed(2),
-        ),
-        escapeCsvCell(pos.expiry_date || pos.expiry_label || ""),
-        escapeCsvCell(pos.signal_rationale || ""),
-      ].join(","),
-    );
-  }
-
-  const totalCount = closedTrades.length + openPositions.length;
-  const csvContent = rows.join("\r\n");
-  const sanitizedProfile = targetProfile.replace(/[^a-zA-Z0-9_-]/g, "_");
-  const filename = `FinGroww_Trades_${sanitizedProfile}_${todayIso}.csv`;
-
-  // Attempt direct write to D:\Tred CSVs if local helper is listening
-  try {
-    fetch("http://127.0.0.1:8787/api/save-trades-csv", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        filename: filename,
-        csvContent: csvContent,
-        targetDir: "D:\\Tred CSVs"
-      })
-    }).catch(() => {});
-  } catch (e) {}
-
-  triggerBrowserDownload(csvContent, filename);
-
-  if (alertBox) {
-    alertBox.className = "trades-export-msg success";
-    alertBox.textContent = `✅ Successfully exported ${totalCount} trades for ${targetProfile} to ${filename}!`;
-    alertBox.style.display = "block";
-  }
 }
 
 // Controller to export selected profile's trades CSV
@@ -1329,11 +839,11 @@ async function exportSelectedProfileTradesCsv() {
       (res) => {
         setButtonsLoading(false);
         if (chrome.runtime.lastError) {
-          console.warn(
-            "[FinGroww Popup] Background error, fallback to direct fetch:",
-            chrome.runtime.lastError,
-          );
-          directFetchAndExportCsv(targetProfile);
+          if (alertBox) {
+            alertBox.className = "trades-export-msg error";
+            alertBox.textContent = `⚠️ ${chrome.runtime.lastError.message || "Background worker unavailable. Please retry."}`;
+            alertBox.style.display = "block";
+          }
           return;
         }
 
@@ -1365,62 +875,11 @@ async function exportSelectedProfileTradesCsv() {
       "[FinGroww Popup] exportSelectedProfileTradesCsv error:",
       err,
     );
-    directFetchAndExportCsv(targetProfile);
-  }
-}
-
-// Direct client fetch fallback to export all profit/loss profiles CSVs if background is asleep
-async function directFetchAndExportAllProfilesCsv() {
-  const alertBox = document.getElementById("tradesExportAlertMsg");
-  const [profRes, lbRes] = await Promise.all([
-    popupAuthFetch("/api/paper/profiles"),
-    popupAuthFetch("/api/paper/leaderboard"),
-  ]);
-
-  const profMap = new Map();
-  const addCand = (p) => {
-    const u = typeof p === "string" ? p : p?.user_name || p?.name;
-    if (!u || u.includes("ALL USERS")) return;
-    profMap.set(u, { ...(profMap.get(u) || {}), ...(typeof p === "object" ? p : { user_name: u }), user_name: u });
-  };
-  const pArr = Array.isArray(profRes) ? profRes : profRes?.profiles || [];
-  const lArr = Array.isArray(lbRes) ? lbRes : lbRes?.leaderboard || [];
-  pArr.forEach(addCand);
-  lArr.forEach(addCand);
-  const profilesList = Array.from(profMap.values());
-
-  const activeProfiles = profilesList.filter((p) => {
-    const pnl = Number(p.net_pnl || 0);
-    const trades = Number(p.total_trades || 0);
-    const u = p.user_name || p.name;
-    return (
-      u &&
-      !u.includes("ALL USERS") &&
-      (Math.abs(pnl) > 0.001 || trades > 0)
-    );
-  });
-
-  if (activeProfiles.length === 0) {
     if (alertBox) {
       alertBox.className = "trades-export-msg error";
-      alertBox.textContent = "No profiles found in profit or loss with trades today.";
+      alertBox.textContent = `⚠️ ${err?.message || "Failed to export trade details."}`;
       alertBox.style.display = "block";
     }
-    return;
-  }
-
-  let downloadedCount = 0;
-  for (let i = 0; i < activeProfiles.length; i++) {
-    const prof = activeProfiles[i];
-    await directFetchAndExportCsv(prof.user_name || prof.name);
-    downloadedCount++;
-    await new Promise((r) => setTimeout(r, 400));
-  }
-
-  if (alertBox) {
-    alertBox.className = "trades-export-msg success";
-    alertBox.textContent = `✅ Successfully downloaded individual CSV files for ${downloadedCount} profiles!`;
-    alertBox.style.display = "block";
   }
 }
 
@@ -1459,11 +918,11 @@ async function exportAllProfilesTradesCsvAction() {
       (res) => {
         setButtonsLoading(false);
         if (chrome.runtime.lastError) {
-          console.warn(
-            "[FinGroww Popup] Background error:",
-            chrome.runtime.lastError,
-          );
-          directFetchAndExportAllProfilesCsv();
+          if (alertBox) {
+            alertBox.className = "trades-export-msg error";
+            alertBox.textContent = `⚠️ ${chrome.runtime.lastError.message || "Background worker unavailable. Please retry."}`;
+            alertBox.style.display = "block";
+          }
           return;
         }
 
@@ -1502,7 +961,11 @@ async function exportAllProfilesTradesCsvAction() {
       "[FinGroww Popup] exportAllProfilesTradesCsvAction error:",
       err,
     );
-    directFetchAndExportAllProfilesCsv();
+    if (alertBox) {
+      alertBox.className = "trades-export-msg error";
+      alertBox.textContent = `⚠️ ${err?.message || "Failed to export all profiles CSVs."}`;
+      alertBox.style.display = "block";
+    }
   }
 }
 
@@ -1659,186 +1122,10 @@ function setupGsheetSyncControls() {
     });
   }
 
-  // Direct sync function that runs right in popup (Strictly Profile-by-Profile, ONLY Real Data)
-  async function performDirectSync(webhookUrl) {
-    if (webhookUrl.includes("docs.google.com/spreadsheets")) {
-      throw new Error(
-        "Pasted Google Sheet link instead of Web App URL ending in /exec",
-      );
-    }
-
-    const { dateKey: todayKey, displayDate: todayDisplayDate, dayName: todayDayName } = getIstDateInfoPopup();
-
-    // Fetch fresh live profiles + leaderboard from server (prevents stale deleted profiles from syncing)
-    const [profRes, lbRes, stAuth] = await Promise.all([
-      popupAuthFetch("/api/paper/profiles"),
-      popupAuthFetch("/api/paper/leaderboard"),
-      chrome.storage.local.get(["fg_auth_user"]),
-    ]);
-
-    const candidateMap = new Map();
-    const addCandidate = (p) => {
-      const u = typeof p === "string" ? p : p?.user_name || p?.name;
-      if (!u || u.includes("ALL USERS") || /^[-\d\.,]+$/.test(u)) return;
-      candidateMap.set(u.trim(), { ...(candidateMap.get(u.trim()) || {}), ...(typeof p === "object" ? p : {}), user_name: u.trim() });
-    };
-
-    const pArr = Array.isArray(profRes) ? profRes : profRes?.profiles || [];
-    const lArr = Array.isArray(lbRes) ? lbRes : lbRes?.leaderboard || [];
-    pArr.forEach(addCandidate);
-    lArr.forEach(addCandidate);
-
-    if (candidateMap.size === 0) {
-      (cachedProfiles || []).forEach(addCandidate);
-      (cachedLeaderboard || []).forEach(addCandidate);
-    }
-
-    const authUser = stAuth?.fg_auth_user || null;
-    const ownName = (authUser?.trading_profile_name || authUser?.full_name || currentProfile || "").trim().toLowerCase();
-    const activeUsers = Array.from(candidateMap.keys()).sort((a, b) => {
-      const aOwn = a.trim().toLowerCase() === ownName ? -1 : 0;
-      const bOwn = b.trim().toLowerCase() === ownName ? -1 : 0;
-      return aOwn - bOwn;
-    });
-
-    const rows = [];
-    const seenTradeSigs = new Set();
-
-    for (const userName of activeUsers) {
-      const [tradesData, sessionData] = await Promise.all([
-        popupAuthFetch(`/api/paper/trades?user=${encodeURIComponent(userName)}&limit=10000`),
-        popupAuthFetch(`/api/paper/session/state?user=${encodeURIComponent(userName)}`),
-      ]);
-
-      const rawClosedTrades = tradesData && Array.isArray(tradesData.trades) ? tradesData.trades : [];
-      const rawOpenPositions = sessionData && Array.isArray(sessionData.active_positions) ? sessionData.active_positions : [];
-      const lbMeta = candidateMap.get(userName) || {};
-
-      // Detect backend user-scoping (when API returns logged-in user's data regardless of ?user=)
-      const returnedUser = sessionData?.user_name || sessionData?.account?.user_name || "";
-      const ids = [];
-      rawClosedTrades.forEach((t) => { if (t?.trade_id) ids.push(String(t.trade_id)); });
-      rawOpenPositions.forEach((p) => { if (p?.trade_id) ids.push(String(p.trade_id)); });
-      ids.sort();
-      const sig = ids.join("|");
-
-      let isScoped = false;
-      if (returnedUser && returnedUser.trim().toLowerCase() !== userName.trim().toLowerCase()) {
-        isScoped = true;
-      } else if (sig && seenTradeSigs.has(sig)) {
-        isScoped = true;
-      } else if (sig) {
-        seenTradeSigs.add(sig);
-      }
-
-      let metrics = null;
-      let eq = 100000;
-      let dayOpenPositionsCount = 0;
-
-      if (!isScoped) {
-        const { dayClosedTrades, dayOpenPositions } = filterCurrentDayTradesPopup(rawClosedTrades, rawOpenPositions, todayKey);
-        metrics = computeDailyMetricsPopup(dayClosedTrades, dayOpenPositions);
-        const profAccount = sessionData?.account || {};
-        eq = Number(profAccount.account_equity || profAccount.equity || lbMeta.account_equity || lbMeta.equity || 100000);
-        dayOpenPositionsCount = dayOpenPositions.length;
-      } else {
-        const lbPnl = Number(lbMeta.net_pnl !== undefined ? lbMeta.net_pnl : (lbMeta.total_pnl !== undefined ? lbMeta.total_pnl : 0)) || 0;
-        const lbRealized = Number(lbMeta.realized_pnl !== undefined ? lbMeta.realized_pnl : lbPnl) || 0;
-        const lbUnrealized = Number(lbMeta.unrealized_pnl) || 0;
-        const lbCharges = Number(lbMeta.total_charges !== undefined ? lbMeta.total_charges : (lbMeta.charges || 0)) || 0;
-        const lbTrades = Number(lbMeta.total_trades || 0) || 0;
-        const lbWins = Number(lbMeta.winning_trades || 0) || 0;
-        const lbLosses = Number(lbMeta.losing_trades || 0) || 0;
-        const lbWr = Number(lbMeta.win_rate || 0) || 0;
-        dayOpenPositionsCount = Number(lbMeta.open_positions_count || 0) || 0;
-        eq = Number(lbMeta.account_equity || lbMeta.equity || (100000 + lbPnl));
-        metrics = {
-          totalPnl: Number(lbPnl.toFixed(2)),
-          realizedPnl: Number(lbRealized.toFixed(2)),
-          unrealizedPnl: Number(lbUnrealized.toFixed(2)),
-          charges: Number(lbCharges.toFixed(2)),
-          tradesCount: lbTrades,
-          wins: lbWins,
-          losses: lbLosses,
-          winRate: lbWr,
-        };
-      }
-
-      // ONLY include profiles that have actual trades or P&L today
-      if (metrics.tradesCount === 0 && Math.abs(metrics.totalPnl) < 0.001 && Math.abs(metrics.realizedPnl) < 0.001) {
-        continue;
-      }
-
-      let notesText = `${metrics.tradesCount} trades executed`;
-      if (metrics.wins > 0 || metrics.losses > 0) {
-        notesText = `${metrics.tradesCount} trades (${metrics.wins}W / ${metrics.losses}L - ${metrics.winRate.toFixed(1)}% WR)${dayOpenPositionsCount > 0 ? ` • ${dayOpenPositionsCount} Open` : ""}`;
-      }
-
-      rows.push({
-        date: todayDisplayDate || todayKey,
-        dateKey: todayKey,
-        dayName: todayDayName || "",
-        time: "15:30:00",
-        trader: userName,
-        totalPnl: metrics.totalPnl,
-        charges: metrics.charges,
-        netAfterCharges: metrics.totalPnl,
-        realizedPnl: metrics.realizedPnl,
-        unrealizedPnl: metrics.unrealizedPnl,
-        equity: eq,
-        tradesCount: metrics.tradesCount,
-        status: metrics.totalPnl >= 0 ? "PROFIT" : "LOSS",
-        notes: notesText,
-      });
-    }
-
-    if (rows.length === 0) {
-      throw new Error(`No active profile records found to sync for ${todayKey}`);
-    }
-
-    const payload = JSON.stringify({
-      action: "sync_daily_pnl",
-      source: "FinGroww Chrome Extension",
-      rows: rows,
-    });
-
-    try {
-      // Standard fetch with follow redirect
-      const resp = await fetch(webhookUrl, {
-        method: "POST",
-        redirect: "follow",
-        headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: payload,
-      });
-      const text = await resp.text();
-      try {
-        const json = JSON.parse(text);
-        if (json.status === "error") throw new Error(json.message);
-      } catch (e) {}
-    } catch (fetchErr) {
-      // Fallback: no-cors mode guarantees delivery even if Google 302 redirect has CORS barrier
-      await fetch(webhookUrl, {
-        method: "POST",
-        mode: "no-cors",
-        headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: payload,
-      });
-    }
-
-    await chrome.storage.local.set({
-      fg_gsheet_last_sync_date: todayKey,
-      fg_gsheet_last_sync_time: Date.now(),
-      fg_gsheet_last_sync_status: "SUCCESS",
-      fg_gsheet_last_sync_msg: `Synced ${rows.length} rows to Google Sheet`,
-    });
-
-    return { count: rows.length };
-  }
-
-  // Sync to Sheet Now Button
+  // Sync to Sheet Now Button (delegated to background service worker)
   if (btnSyncNow) {
     btnSyncNow.addEventListener("click", () => {
-      chrome.storage.local.get(["fg_gsheet_url"], async (res) => {
+      chrome.storage.local.get(["fg_gsheet_url"], (res) => {
         const url = res.fg_gsheet_url || txtUrl?.value?.trim();
         if (!url) {
           if (configBox) configBox.style.display = "block";
@@ -1863,32 +1150,39 @@ function setupGsheetSyncControls() {
         if (syncIcon) syncIcon.textContent = "⏳";
         if (syncMsg) syncMsg.textContent = "Syncing records to Google Sheet...";
 
-        try {
-          const result = await performDirectSync(url);
-          btnSyncNow.disabled = false;
-          if (syncIcon) syncIcon.textContent = "✅";
-          if (syncMsg)
-            syncMsg.textContent = `Synced ${result.count} rows successfully to Google Sheet!`;
-          updateGsheetStatusUi({
-            fg_gsheet_url: url,
-            fg_gsheet_last_sync_status: "SUCCESS",
-            fg_gsheet_last_sync_msg: `Synced ${result.count} rows`,
-          });
-        } catch (err) {
-          btnSyncNow.disabled = false;
-          if (syncIcon) syncIcon.textContent = "⚠️";
-          const errMsg = err?.message || "Sync failed";
-          if (syncMsg) syncMsg.textContent = `Sync failed: ${errMsg}`;
-          updateGsheetStatusUi({
-            fg_gsheet_url: url,
-            fg_gsheet_last_sync_status: "ERROR",
-            fg_gsheet_last_sync_msg: errMsg,
-          });
-        }
+        chrome.runtime.sendMessage(
+          { type: "SYNC_GOOGLE_SHEET", options: { url } },
+          (syncRes) => {
+            btnSyncNow.disabled = false;
+            const errMsg =
+              chrome.runtime.lastError?.message ||
+              (syncRes && !syncRes.success ? syncRes.error : null);
 
-        setTimeout(() => {
-          if (syncIcon) syncIcon.textContent = "📤";
-        }, 3000);
+            if (syncRes && syncRes.success) {
+              if (syncIcon) syncIcon.textContent = "✅";
+              if (syncMsg)
+                syncMsg.textContent = `Synced ${syncRes.count} rows successfully to Google Sheet!`;
+              updateGsheetStatusUi({
+                fg_gsheet_url: url,
+                fg_gsheet_last_sync_status: "SUCCESS",
+                fg_gsheet_last_sync_msg: `Synced ${syncRes.count} rows`,
+              });
+            } else {
+              if (syncIcon) syncIcon.textContent = "⚠️";
+              const msg = errMsg || "Sync failed";
+              if (syncMsg) syncMsg.textContent = `Sync failed: ${msg}`;
+              updateGsheetStatusUi({
+                fg_gsheet_url: url,
+                fg_gsheet_last_sync_status: "ERROR",
+                fg_gsheet_last_sync_msg: msg,
+              });
+            }
+
+            setTimeout(() => {
+              if (syncIcon) syncIcon.textContent = "📤";
+            }, 3000);
+          },
+        );
       });
     });
   }
@@ -2039,13 +1333,13 @@ document.addEventListener("DOMContentLoaded", async () => {
       const acc = data.account || {};
       const positions = data.active_positions || [];
       if (tData && Array.isArray(tData.trades)) {
-        const { dateKey: todayKey } = getIstDateInfoPopup();
-        const { dayClosedTrades, dayOpenPositions } = filterCurrentDayTradesPopup(
+        const { dateKey: todayKey } = getIstDateInfo();
+        const { dayClosedTrades, dayOpenPositions } = filterCurrentDayTradesAndPositions(
           tData.trades,
           positions,
           todayKey,
         );
-        const metrics = computeDailyMetricsPopup(dayClosedTrades, dayOpenPositions);
+        const metrics = computeDailyMetricsFromTrades(dayClosedTrades, dayOpenPositions);
         const initCap = Number(acc.initial_capital) || 100000;
         acc.today_pnl = metrics.totalPnl;
         acc.today_realized_pnl = metrics.realizedPnl;

@@ -14,6 +14,13 @@ const fs = require("fs");
 const path = require("path");
 const https = require("https");
 const http = require("http");
+const {
+  API_BASE,
+  FALLBACK_API_BASE,
+  TRADE_CSV_HEADERS,
+  buildProfileTradesCsv,
+  getIstDateInfo,
+} = require("./shared/utils.js");
 
 const TARGET_DIR = "D:\\Tred CSVs";
 const PORT = 8787;
@@ -40,136 +47,6 @@ function fetchJson(url) {
   });
 }
 
-function escapeCsvCell(val) {
-  if (val === null || val === undefined) return "";
-  const s = String(val).replace(/\r?\n/g, " ").trim();
-  if (s.includes(",") || s.includes('"')) {
-    return '"' + s.replace(/"/g, '""') + '"';
-  }
-  return s;
-}
-
-const headers = [
-  "Trade ID",
-  "Trader Profile",
-  "Symbol",
-  "Instrument Name",
-  "Instrument Type",
-  "Side",
-  "Status",
-  "Quantity",
-  "Entry Price (INR)",
-  "Exit / Current Price (INR)",
-  "Target Price (INR)",
-  "Stop Loss (INR)",
-  "Gross P&L (INR)",
-  "Charges (INR)",
-  "Net P&L (INR)",
-  "Return %",
-  "Outcome",
-  "Exit Reason",
-  "Entry Time",
-  "Exit Time",
-  "Holding Duration",
-  "Strategy",
-  "Trailing State",
-  "Slippage (INR)",
-  "Allocated Margin (INR)",
-  "Expiry Date",
-  "Signal Rationale",
-];
-
-function buildRows(targetProfile, closedTrades, openPositions) {
-  const rows = [];
-  for (const t of closedTrades) {
-    const net = Number(t.net_pnl) || 0;
-    const gross = Number(t.gross_pnl) || 0;
-    const charges = Number(t.charges) || 0;
-    const retPct = Number(t.return_pct) || 0;
-    const outcome = net > 0 ? "WIN" : net < 0 ? "LOSS" : "BREAKEVEN";
-    rows.push([
-      escapeCsvCell(t.trade_id || ""),
-      escapeCsvCell(targetProfile),
-      escapeCsvCell(t.symbol || ""),
-      escapeCsvCell(t.name || t.symbol || ""),
-      escapeCsvCell(t.instrument_type || "STOCK_OPTIONS"),
-      escapeCsvCell(t.side || "BUY"),
-      escapeCsvCell("CLOSED"),
-      escapeCsvCell(t.quantity || 0),
-      escapeCsvCell(Number(t.entry_price || 0).toFixed(2)),
-      escapeCsvCell(Number(t.exit_price || 0).toFixed(2)),
-      escapeCsvCell(Number(t.target_price || 0).toFixed(2)),
-      escapeCsvCell(Number(t.stop_loss || 0).toFixed(2)),
-      escapeCsvCell(gross.toFixed(2)),
-      escapeCsvCell(charges.toFixed(2)),
-      escapeCsvCell(net.toFixed(2)),
-      escapeCsvCell(retPct.toFixed(2) + "%"),
-      escapeCsvCell(outcome),
-      escapeCsvCell(t.exit_reason || "MANUAL_EXIT"),
-      escapeCsvCell(t.entry_time || ""),
-      escapeCsvCell(t.exit_time || t.closed_at || ""),
-      escapeCsvCell(
-        t.holding_duration_str ||
-          (t.holding_seconds ? `${t.holding_seconds}s` : ""),
-      ),
-      escapeCsvCell(t.strategy || ""),
-      escapeCsvCell(t.trailing_state || ""),
-      escapeCsvCell(Number(t.slippage || 0).toFixed(2)),
-      escapeCsvCell(
-        Number(t.allocated_margin || t.used_amount || 0).toFixed(2),
-      ),
-      escapeCsvCell(t.expiry_date || t.expiry_label || ""),
-      escapeCsvCell(t.signal_rationale || ""),
-    ]);
-  }
-
-  for (const pos of openPositions) {
-    const unPnl = Number(pos.unrealized_pnl) || 0;
-    const pnlPct = Number(pos.pnl_pct) || 0;
-    const outcome =
-      unPnl > 0 ? "UNREALIZED_WIN" : unPnl < 0 ? "UNREALIZED_LOSS" : "OPEN";
-    rows.push([
-      escapeCsvCell(pos.trade_id || ""),
-      escapeCsvCell(targetProfile),
-      escapeCsvCell(pos.symbol || ""),
-      escapeCsvCell(pos.name || pos.symbol || ""),
-      escapeCsvCell(pos.instrument_type || "STOCK_OPTIONS"),
-      escapeCsvCell(pos.side || "BUY"),
-      escapeCsvCell("OPEN"),
-      escapeCsvCell(pos.quantity || 0),
-      escapeCsvCell(Number(pos.entry_price || 0).toFixed(2)),
-      escapeCsvCell(
-        Number(pos.current_price || pos.ltp || pos.entry_price || 0).toFixed(2),
-      ),
-      escapeCsvCell(Number(pos.target_price || 0).toFixed(2)),
-      escapeCsvCell(Number(pos.stop_loss || 0).toFixed(2)),
-      escapeCsvCell(unPnl.toFixed(2)),
-      escapeCsvCell(
-        Number(pos.total_charges || pos.entry_charges || 0).toFixed(2),
-      ),
-      escapeCsvCell(unPnl.toFixed(2)),
-      escapeCsvCell(pnlPct.toFixed(2) + "%"),
-      escapeCsvCell(outcome),
-      escapeCsvCell(pos.exit_reason || "OPEN_POSITION"),
-      escapeCsvCell(pos.entry_time || ""),
-      escapeCsvCell("-"),
-      escapeCsvCell(pos.holding_duration_display || "-"),
-      escapeCsvCell(pos.strategy || ""),
-      escapeCsvCell(pos.trailing_state || ""),
-      escapeCsvCell(Number(pos.slippage || 0).toFixed(2)),
-      escapeCsvCell(
-        Number(pos.allocated_margin || pos.used_amount || 0).toFixed(2),
-      ),
-      escapeCsvCell(pos.expiry_date || pos.expiry_label || ""),
-      escapeCsvCell(pos.signal_rationale || ""),
-    ]);
-  }
-  return rows;
-}
-
-const API_BASE = "https://api.fingroww.tech";
-const FALLBACK_API_BASE = "https://fingroww-trading-y3na.onrender.com";
-
 async function fetchFromApi(path) {
   const hosts = [API_BASE, FALLBACK_API_BASE];
   for (const h of hosts) {
@@ -182,12 +59,7 @@ async function fetchFromApi(path) {
 }
 
 async function exportAllTradesToDDrive() {
-  const todayKey = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Kolkata",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date());
+  const { dateKey: todayKey } = getIstDateInfo();
 
   console.log(
     `[FinGroww] Fetching live profiles from server for ${todayKey}...`,
@@ -228,25 +100,22 @@ async function exportAllTradesToDDrive() {
 
     if (closed.length === 0 && open.length === 0) continue;
 
-    const rows = buildRows(u, closed, open);
-    rows.forEach((r) => allMasterRows.push(r));
+    const { rawRows, csvContent } = buildProfileTradesCsv(u, closed, open);
+    rawRows.forEach((r) => allMasterRows.push(r));
 
-    const csvContent =
-      "\uFEFF" +
-      [headers.join(","), ...rows.map((r) => r.join(","))].join("\r\n");
     const sanitized = u.replace(/[^a-zA-Z0-9_-]/g, "_");
     const filename = `FinGroww_Trades_${sanitized}_${todayKey}.csv`;
     const filePath = path.join(TARGET_DIR, filename);
 
-    fs.writeFileSync(filePath, csvContent, "utf8");
-    console.log(`✅ Saved: ${filePath} (${rows.length} trades)`);
+    fs.writeFileSync(filePath, "\uFEFF" + csvContent, "utf8");
+    console.log(`✅ Saved: ${filePath} (${rawRows.length} trades)`);
     exportedFiles.push(filename);
   }
 
   if (allMasterRows.length > 0) {
     const masterCsv =
       "\uFEFF" +
-      [headers.join(","), ...allMasterRows.map((r) => r.join(","))].join(
+      [TRADE_CSV_HEADERS.join(","), ...allMasterRows.map((r) => r.join(","))].join(
         "\r\n",
       );
     const masterFilename = `FinGroww_Trades_ALL_PROFILES_${todayKey}.csv`;

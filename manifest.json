@@ -37,7 +37,7 @@
         "http://*/*",
         "https://*/*"
       ],
-      "js": ["content.js"],
+      "js": ["shared/utils.js", "content.js"],
       "run_at": "document_end"
     }
   ],

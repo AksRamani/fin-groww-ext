@@ -67,32 +67,24 @@ A high-frequency Chrome extension (Manifest V3) that docks a professional tradin
   - Available inside the extension popup under the **📅 Day-to-Day P&L** tab.
   - Available inside the in-page bottom status bar drawer under the **📅 Day-to-Day P&L** tab.
 
-### 7. Google Sheets End-of-Day Auto-Sync & CSV Export (Option A: Master Ledger)
-- **Automatic Sync at Market Close (3:30 PM IST)**: At the end of the day after 3:30 PM IST, the extension gathers all profile data for profiles that made trades or booked profit/loss, and automatically syncs them to your connected Google Sheet.
-- **14-Column Profile-by-Profile Ledger Structure**:
-  1. **Date** (e.g. `18 Nov 2026`)
-  2. **Day** (e.g. `Wednesday`)
-  3. **Time (IST)** (e.g. `15:30:00`)
-  4. **Trader / Profile** (e.g. `PARTH 18-Nov`)
-  5. **Total P&L (₹)** (Gross / Net P&L before charges)
-  6. **Brokrage (₹)** (Real broker charges & taxes fetched directly per profile from the website card)
-  7. **Total Profit (₹)** (Dynamic formula: `=E{row}-F{row}`)
-  8. **Realized P&L (₹)**
-  9. **Unrealized P&L (₹)**
-  10. **Account Equity (₹)**
-  11. **Trades Count**
-  12. **Session Status**
-  13. **Win Rate / Notes**
-  14. **Last Synced At**
-- **Live Auto-Calculation while Editing the Sheet**:
-  - Whenever you manually edit **Total P&L** (Column E) or **Brokrage** (Column F) inside Google Sheets, **Column G** (`Total Profit`) updates automatically via formula and Apps Script trigger `onEdit(e)`.
-  - Color-codes positive net total in bold green and losses in bold red.
-  - **Auto-Migration of Existing Sheets**: Existing sheets with 12 columns automatically have the 2 new columns inserted and formulas generated without losing prior rows.
-  - **Smart Upsert (Zero Duplicates)**: If synced more than once on the same day, the Google Apps Script updates existing rows in place rather than creating duplicate entries.
+### 7. Google Sheets End-of-Day Auto-Sync & CSV Export (Daily Tables Ledger)
+- **Automatic Sync at Market Close (3:30 PM IST)**: At the end of the day after 3:30 PM IST, the extension gathers all profile data for profiles that made trades or booked profit/loss, and automatically syncs them to your connected Google Sheet (`Daily PnL Ledger`).
+- **10-Column Daily Table Structure (Grouped by Date Banner, e.g., `📅 18 Nov 2026 (Wednesday)`)**:
+  1. **Trader / Profile** (e.g. `PARTH 18-Nov`)
+  2. **Net Total P&L (₹)**
+  3. **Charges & Taxes (₹)** (Real broker charges & taxes per profile)
+  4. **Realized P&L (₹)**
+  5. **Unrealized P&L (₹)**
+  6. **Account Equity (₹)**
+  7. **Trades Count**
+  8. **Session Status**
+  9. **Win Rate / Notes**
+  10. **Last Synced At**
+- **Smart Upsert & Concurrency Lock**: Uses `LockService` in Apps Script so repeated syncs on the same day update existing rows in place without creating duplicates.
 - **Popup Controls**:
-  - **⚙️ Config Drawer**: Easily save your Google Apps Script Webhook URL and toggle auto-sync.
-  - **📤 Sync to Sheet Now**: One-click manual sync for immediate export with live progress feedback and automatic CORS/redirect fallback.
-  - **📥 Daily Ledger CSV**: One-click offline export downloading the complete 13-column profile ledger as a `.csv` file.
+  - **⚙️ Config Drawer**: Save your Google Apps Script Webhook URL and toggle auto-sync.
+  - **📤 Sync to Sheet Now**: One-click manual sync for immediate export with live progress feedback.
+  - **📥 Daily Ledger CSV**: One-click offline export downloading the profile ledger as a `.csv` file.
 
 ### 8. End-of-Day Complete Trade Details CSV Auto-Download for All Profiles in Profit or Loss (150+ Trades)
 - **Destination Folder**: **`D:\Tred CSVs`**
@@ -174,16 +166,23 @@ See [GOOGLE_SHEET_SETUP.md](GOOGLE_SHEET_SETUP.md) for 1-minute step-by-step ins
 
 ```
 D:\fingroww-trading-extension\
-├── manifest.json            # Manifest V3 extension configuration
-├── background.js           # Background service worker (real-time sync, NSE ticks, daily P&L, auto-sync)
-├── content.js              # Injected Shadow DOM status bar, draggable pill, drawer tabs
-├── content.css             # Shadow DOM styles (green/red borders, animations, drawer)
-├── popup.html              # Toolbar popup UI (Positions tab, Day-to-Day P&L tab, Google Sheet sync)
-├── popup.js                # Popup controller, day-to-day computations, CSV export, Sheet sync
-├── popup.css               # Modern dark-theme popup stylesheet
-├── google_apps_script.js   # Ready-to-paste Google Apps Script webhook code (Option A: Master Ledger)
-├── GOOGLE_SHEET_SETUP.md   # Step-by-step 1-minute Google Sheets deployment guide
-├── icons/                  # Extension icons (16px, 48px, 128px)
-├── .gitignore              # Git ignore rules
-└── README.md               # Comprehensive documentation
+├── manifest.json             # Manifest V3 extension configuration
+├── shared/
+│   └── utils.js              # Shared IST, market hours, P&L, sorting, formatting & CSV helpers
+├── background.js             # Background service worker (real-time sync, NSE ticks, daily P&L, auto-sync)
+├── content.js                # Injected Shadow DOM status bar, draggable pill, drawer tabs
+├── popup.html                # Toolbar popup UI (Positions tab, Day-to-Day P&L tab, Google Sheet sync)
+├── popup.js                  # Popup controller, day-to-day computations, CSV export, Sheet sync
+├── popup.css                 # Modern dark-theme popup stylesheet
+├── sync_csvs_to_d_drive.js   # Node.js direct CSV exporter & local helper server (port 8787)
+├── export_trades_now.bat     # 1-click Windows launcher for direct CSV export
+├── start_local_csv_server.bat# Launcher for local CSV server on port 8787
+├── google_apps_script.js     # Ready-to-paste Google Apps Script webhook code
+├── GOOGLE_SHEET_SETUP.md     # Step-by-step Google Sheets deployment guide
+├── tests/
+│   └── utils.test.js         # Unit tests for shared helpers (node --test)
+├── package.json              # Scripts for unit tests & syntax checks
+├── icons/                    # Extension icons (16px, 48px, 128px)
+├── .gitignore                # Git ignore rules
+└── README.md                 # Comprehensive documentation
 ```
