@@ -38,6 +38,31 @@
     </div>
   </header>
 
+  <!-- Logged-in User Strip -->
+  <div id="authUserStrip" class="auth-user-strip" style="display: none;">
+    <span class="auth-user-info">
+      <span class="auth-dot-ok"></span>
+      <span id="authUserLabel">Signed in</span>
+      <span class="readonly-badge" title="All profiles are synced in read-only monitoring mode">READ-ONLY</span>
+    </span>
+    <button type="button" id="btnAuthLogout" class="btn-auth-logout" title="Sign out of FinGroww">Sign Out</button>
+  </div>
+
+  <!-- Auth Login Card (Shown when not signed in or token expired) -->
+  <section id="authLoginCard" class="auth-login-card" style="display: none;">
+    <div class="auth-card-header">
+      <div class="auth-card-title">Sign in to FinGroww</div>
+      <a href="https://fingroww.tech/auth.html" target="_blank" rel="noopener noreferrer" class="link-btn">Web Login ↗</a>
+    </div>
+    <div class="auth-card-desc">Authenticate to sync all profiles, live positions, CSV exports &amp; Google Sheets.</div>
+    <form id="authLoginForm" class="auth-form">
+      <input type="email" id="authEmailInput" class="auth-input" placeholder="Email address" required autocomplete="email">
+      <input type="password" id="authPasswordInput" class="auth-input" placeholder="Password" required autocomplete="current-password">
+      <button type="submit" id="btnAuthLogin" class="btn-auth-primary">Sign In</button>
+    </form>
+    <div id="authLoginError" class="auth-error-msg" style="display: none;"></div>
+  </section>
+
   <!-- Profile Switcher & Rank Banner -->
   <section class="profile-card">
     <div class="profile-select-row">

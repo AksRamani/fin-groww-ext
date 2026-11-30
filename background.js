@@ -355,23 +355,166 @@ function sortPositions(positions) {
   });
 }
 
-// Multi-host resilient fetch with fast fallback
-async function apiFetch(path, options = {}, timeoutMs = 12000) {
-  const hosts = API_HOSTS;
-  for (const host of hosts) {
+// Auth Token Management (JWT Bearer + Auto-Refresh)
+let authAccessToken = "";
+let authRefreshToken = "";
+let authUser = null;
+let authRefreshPromise = null;
+
+async function loadAuthTokensFromStorage() {
+  try {
+    const st = await chrome.storage.local.get(["fg_access_token", "fg_refresh_token", "fg_auth_user"]);
+    if (st) {
+      if (st.fg_access_token) authAccessToken = st.fg_access_token;
+      if (st.fg_refresh_token) authRefreshToken = st.fg_refresh_token;
+      if (st.fg_auth_user) authUser = st.fg_auth_user;
+    }
+  } catch (e) {}
+}
+loadAuthTokensFromStorage();
+
+async function refreshAuthAccessToken() {
+  if (authRefreshPromise) return authRefreshPromise;
+  authRefreshPromise = (async () => {
+    try {
+      await loadAuthTokensFromStorage();
+      if (!authRefreshToken) {
+        await chrome.storage.local.set({ fg_auth_required: true });
+        return false;
+      }
+      for (const host of API_HOSTS) {
+        try {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 12000);
+          const res = await fetch(host + "/api/v2/auth/refresh", {
+            method: "POST",
+            signal: controller.signal,
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ refresh_token: authRefreshToken })
+          });
+          clearTimeout(timer);
+          if (res.ok) {
+            const data = await res.json();
+            if (data && data.access_token) {
+              authAccessToken = data.access_token;
+              if (data.refresh_token) authRefreshToken = data.refresh_token;
+              if (data.user) authUser = data.user;
+              await chrome.storage.local.set({
+                fg_access_token: authAccessToken,
+                fg_refresh_token: authRefreshToken,
+                fg_auth_user: authUser,
+                fg_auth_required: false
+              });
+              return true;
+            }
+          } else if (res.status === 401 || res.status === 403) {
+            authAccessToken = "";
+            authRefreshToken = "";
+            authUser = null;
+            await chrome.storage.local.set({
+              fg_access_token: "",
+              fg_refresh_token: "",
+              fg_auth_user: null,
+              fg_auth_required: true
+            });
+            return false;
+          }
+        } catch (e) {}
+      }
+      return false;
+    } finally {
+      authRefreshPromise = null;
+    }
+  })();
+  return authRefreshPromise;
+}
+
+async function loginWithCredentials(email, password) {
+  for (const host of API_HOSTS) {
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
-      const res = await fetch(host + path, {
-        ...options,
+      const timer = setTimeout(() => controller.abort(), 15000);
+      const res = await fetch(host + "/api/v2/auth/login", {
+        method: "POST",
         signal: controller.signal,
-        headers: {
-          "Content-Type": "application/json",
-          ...(options.headers || {})
-        }
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: String(email || "").trim(), password: String(password || "") })
       });
       clearTimeout(timer);
+      const data = await res.json().catch(() => null);
+      if (res.ok && data && data.access_token) {
+        authAccessToken = data.access_token;
+        authRefreshToken = data.refresh_token || "";
+        authUser = data.user || null;
+        await chrome.storage.local.set({
+          fg_access_token: authAccessToken,
+          fg_refresh_token: authRefreshToken,
+          fg_auth_user: authUser,
+          fg_auth_required: false
+        });
+        isSyncing = false;
+        performMasterSync();
+        return { success: true, user: authUser };
+      } else if (res.status >= 400 && res.status < 500) {
+        return { success: false, error: (data && (data.error || data.message)) || "Invalid email or password." };
+      }
+    } catch (e) {}
+  }
+  return { success: false, error: "Unable to reach FinGroww auth server." };
+}
+
+// Multi-host resilient fetch with JWT Bearer injection, auto-refresh & fast fallback
+async function apiFetch(path, options = {}, timeoutMs = 12000) {
+  if (!authAccessToken) {
+    await loadAuthTokensFromStorage();
+  }
+  const isAuthEndpoint = path.includes("/api/v2/auth/login") || path.includes("/api/v2/auth/refresh");
+  const hosts = API_HOSTS;
+
+  for (const host of hosts) {
+    try {
+      const doReq = async () => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
+        const headers = {
+          "Content-Type": "application/json",
+          ...(options.headers || {})
+        };
+        if (!isAuthEndpoint && authAccessToken && !headers["Authorization"]) {
+          headers["Authorization"] = `Bearer ${authAccessToken}`;
+        }
+        const res = await fetch(host + path, {
+          ...options,
+          signal: controller.signal,
+          headers
+        });
+        clearTimeout(timer);
+        return res;
+      };
+
+      let res = await doReq();
+
+      if (res.status === 401 && !isAuthEndpoint) {
+        const refreshed = await refreshAuthAccessToken();
+        if (refreshed) {
+          res = await doReq();
+        } else {
+          await chrome.storage.local.set({ fg_auth_required: true });
+          return null;
+        }
+      }
+
+      if (res.status === 403) {
+        // Read-only profile write restriction or forbidden endpoint
+        const errData = await res.json().catch(() => null);
+        if (options.method && options.method.toUpperCase() !== "GET") {
+          return { ok: false, status: 403, error: errData?.error || "Read-only profile: action not permitted." };
+        }
+        return null;
+      }
+
       if (res.ok) {
+        chrome.storage.local.set({ fg_auth_required: false }).catch(() => {});
         return await res.json();
       }
     } catch (e) {
@@ -1817,6 +1960,55 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 
 // Listen for messages from content scripts, website, or popup
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+  if (request.type === "SYNC_AUTH_TOKENS") {
+    const incomingAccess = request.accessToken || "";
+    const incomingRefresh = request.refreshToken || "";
+    const incomingUser = request.user || null;
+    if (incomingAccess && incomingAccess !== authAccessToken) {
+      authAccessToken = incomingAccess;
+      if (incomingRefresh) authRefreshToken = incomingRefresh;
+      if (incomingUser) authUser = incomingUser;
+      chrome.storage.local.set({
+        fg_access_token: authAccessToken,
+        fg_refresh_token: authRefreshToken,
+        fg_auth_user: authUser,
+        fg_auth_required: false
+      }).then(() => {
+        isSyncing = false;
+        performMasterSync();
+        sendResponse({ success: true });
+      });
+      return true;
+    }
+    sendResponse({ success: true });
+    return false;
+  }
+
+  if (request.type === "AUTH_LOGIN") {
+    loginWithCredentials(request.email, request.password).then(res => {
+      sendResponse(res);
+    }).catch(err => {
+      sendResponse({ success: false, error: err?.message || "Login failed." });
+    });
+    return true;
+  }
+
+  if (request.type === "AUTH_LOGOUT") {
+    authAccessToken = "";
+    authRefreshToken = "";
+    authUser = null;
+    chrome.storage.local.set({
+      fg_access_token: "",
+      fg_refresh_token: "",
+      fg_auth_user: null,
+      fg_auth_required: true
+    }).then(() => {
+      chrome.action.setBadgeText({ text: "" });
+      sendResponse({ success: true });
+    });
+    return true;
+  }
+
   if (request.type === "SET_PROFILE") {
     const newProfile = request.profile;
     if (newProfile) {
@@ -1866,6 +2058,10 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       method: "POST",
       body: JSON.stringify({ user_name: user, trade_id: tradeId })
     }, 15000).then(res => {
+      if (res && res.ok === false) {
+        sendResponse({ success: false, error: res.error || "Read-only profile: cannot close position." });
+        return;
+      }
       performMasterSync().then(() => {
         sendResponse({ success: true, res });
       });
@@ -1881,6 +2077,10 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       method: "POST",
       body: JSON.stringify({ user_name: user, action: "close_all" })
     }, 15000).then(res => {
+      if (res && res.ok === false) {
+        sendResponse({ success: false, error: res.error || "Read-only profile: cannot close positions." });
+        return;
+      }
       performMasterSync().then(() => {
         sendResponse({ success: true, res });
       });
@@ -1952,6 +2152,15 @@ chrome.storage.onChanged.addListener((changes, area) => {
     if (changes.fg_show_after_hours !== undefined) {
       showAfterHours = changes.fg_show_after_hours.newValue === true;
       performMasterSync();
+    }
+    if (changes.fg_access_token !== undefined) {
+      authAccessToken = changes.fg_access_token.newValue || "";
+    }
+    if (changes.fg_refresh_token !== undefined) {
+      authRefreshToken = changes.fg_refresh_token.newValue || "";
+    }
+    if (changes.fg_auth_user !== undefined) {
+      authUser = changes.fg_auth_user.newValue || null;
     }
   }
 });

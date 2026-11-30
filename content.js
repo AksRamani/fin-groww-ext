@@ -1902,17 +1902,27 @@
     }
   }
 
-  // Fetch real server profiles directly from web API to guarantee all 12 profiles appear
+  // Fetch real server profiles directly from web API with JWT Bearer auth
   async function fetchLiveProfilesList() {
     const hosts = [
       "https://api.fingroww.tech",
       "https://fingroww-trading-y3na.onrender.com",
-      "http://127.0.0.1:8787",
-      "https://fingroww-trading.onrender.com"
+      "http://127.0.0.1:8787"
     ];
+    let token = "";
+    try {
+      const st = await chrome.storage.local.get(["fg_access_token"]);
+      token = st?.fg_access_token || "";
+      if (!token && window.location.hostname.includes("fingroww")) {
+        token = localStorage.getItem("fg_access_token") || "";
+      }
+    } catch (e) {}
+
     for (const host of hosts) {
       try {
-        const res = await fetch(`${host}/api/paper/profiles`, { headers: { "Content-Type": "application/json" } });
+        const headers = { "Content-Type": "application/json" };
+        if (token) headers["Authorization"] = `Bearer ${token}`;
+        const res = await fetch(`${host}/api/paper/profiles`, { headers });
         if (res.ok) {
           const data = await res.json();
           const list = Array.isArray(data) ? data : (data.profiles || []);
@@ -2817,12 +2827,50 @@
         chrome.runtime.sendMessage({ type: "FORCE_REFRESH" });
       }
 
-      // Always fetch real server profiles to ensure all 12 profiles show up
+      // Always fetch real server profiles to ensure all profiles show up
+      syncAuthTokensFromFinGrowwTab();
       fetchLiveProfilesList();
     } catch (e) {
       console.warn("[FinGroww Status Bar] Storage read error:", e);
     }
   }
+
+  // Automatically sync FinGroww JWT auth tokens from fingroww.tech tabs to extension storage
+  let lastSyncedAccessTok = "";
+  function syncAuthTokensFromFinGrowwTab() {
+    try {
+      const host = window.location.hostname || "";
+      if (!host.includes("fingroww") && host !== "127.0.0.1" && host !== "localhost") return;
+      const accessToken = localStorage.getItem("fg_access_token") || "";
+      const refreshToken = localStorage.getItem("fg_refresh_token") || "";
+      let user = null;
+      try {
+        user = JSON.parse(localStorage.getItem("fg_auth_user") || "null");
+      } catch (_) {}
+
+      if (accessToken && accessToken !== lastSyncedAccessTok) {
+        lastSyncedAccessTok = accessToken;
+        chrome.runtime.sendMessage({
+          type: "SYNC_AUTH_TOKENS",
+          accessToken,
+          refreshToken,
+          user
+        }).catch(() => {});
+      }
+    } catch (e) {}
+  }
+
+  try {
+    const h = window.location.hostname || "";
+    if (h.includes("fingroww") || h === "127.0.0.1" || h === "localhost") {
+      window.addEventListener("storage", (ev) => {
+        if (ev.key === "fg_access_token" || ev.key === "fg_refresh_token" || ev.key === "fg_auth_user") {
+          syncAuthTokensFromFinGrowwTab();
+        }
+      });
+      setInterval(syncAuthTokensFromFinGrowwTab, 5000);
+    }
+  } catch (e) {}
 
   // Run immediately or on DOM ready
   if (document.readyState === "loading") {

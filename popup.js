@@ -6,9 +6,93 @@
 const API_HOSTS = [
   "https://api.fingroww.tech",
   "https://fingroww-trading-y3na.onrender.com",
-  "http://127.0.0.1:8787",
-  "https://fingroww-trading.onrender.com"
+  "http://127.0.0.1:8787"
 ];
+
+let popupRefreshPromise = null;
+
+async function refreshPopupAuthToken() {
+  if (popupRefreshPromise) return popupRefreshPromise;
+  popupRefreshPromise = (async () => {
+    try {
+      const st = await chrome.storage.local.get(["fg_refresh_token"]);
+      const rt = st?.fg_refresh_token || "";
+      if (!rt) {
+        await chrome.storage.local.set({ fg_auth_required: true });
+        return false;
+      }
+      for (const host of API_HOSTS) {
+        try {
+          const res = await fetch(`${host}/api/v2/auth/refresh`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ refresh_token: rt }),
+          });
+          if (res.ok) {
+            const data = await res.json();
+            if (data && data.access_token) {
+              await chrome.storage.local.set({
+                fg_access_token: data.access_token,
+                fg_refresh_token: data.refresh_token || rt,
+                fg_auth_user: data.user || null,
+                fg_auth_required: false,
+              });
+              return true;
+            }
+          } else if (res.status === 401 || res.status === 403) {
+            await chrome.storage.local.set({
+              fg_access_token: "",
+              fg_refresh_token: "",
+              fg_auth_user: null,
+              fg_auth_required: true,
+            });
+            return false;
+          }
+        } catch (e) {}
+      }
+      return false;
+    } finally {
+      popupRefreshPromise = null;
+    }
+  })();
+  return popupRefreshPromise;
+}
+
+async function popupAuthFetch(path, options = {}) {
+  let st = await chrome.storage.local.get(["fg_access_token"]);
+  let token = st?.fg_access_token || "";
+
+  for (const host of API_HOSTS) {
+    try {
+      const doReq = async (tok) => {
+        const headers = {
+          "Content-Type": "application/json",
+          ...(options.headers || {}),
+        };
+        if (tok && !headers["Authorization"]) {
+          headers["Authorization"] = `Bearer ${tok}`;
+        }
+        return fetch(`${host}${path}`, { ...options, headers });
+      };
+
+      let res = await doReq(token);
+      if (res.status === 401) {
+        const refreshed = await refreshPopupAuthToken();
+        if (refreshed) {
+          st = await chrome.storage.local.get(["fg_access_token"]);
+          token = st?.fg_access_token || "";
+          res = await doReq(token);
+        } else {
+          return null;
+        }
+      }
+      if (res.ok) {
+        return await res.json();
+      }
+    } catch (e) {}
+  }
+  return null;
+}
 
 let currentProfile = "";
 let previousPrices = {};
@@ -1031,27 +1115,10 @@ function computeDailyMetricsPopup(dayClosedTrades = [], dayOpenPositions = []) {
 // Direct client fetch fallback to export trades CSV if background worker is asleep
 async function directFetchAndExportCsv(targetProfile) {
   const alertBox = document.getElementById("tradesExportAlertMsg");
-  const hosts = API_HOSTS;
-  let tradesData = null;
-  let sessionData = null;
-
-  for (const host of hosts) {
-    try {
-      const [tRes, sRes] = await Promise.all([
-        fetch(
-          `${host}/api/paper/trades?user=${encodeURIComponent(targetProfile)}&limit=10000`,
-        ).then((r) => (r.ok ? r.json() : null)),
-        fetch(
-          `${host}/api/paper/session/state?user=${encodeURIComponent(targetProfile)}`,
-        ).then((r) => (r.ok ? r.json() : null)),
-      ]);
-      if (tRes || sRes) {
-        tradesData = tRes;
-        sessionData = sRes;
-        break;
-      }
-    } catch (e) {}
-  }
+  const [tradesData, sessionData] = await Promise.all([
+    popupAuthFetch(`/api/paper/trades?user=${encodeURIComponent(targetProfile)}&limit=10000`),
+    popupAuthFetch(`/api/paper/session/state?user=${encodeURIComponent(targetProfile)}`),
+  ]);
 
   const { dateKey: todayIso } = getIstDateInfoPopup();
   const rawClosedTrades =
@@ -1305,20 +1372,22 @@ async function exportSelectedProfileTradesCsv() {
 // Direct client fetch fallback to export all profit/loss profiles CSVs if background is asleep
 async function directFetchAndExportAllProfilesCsv() {
   const alertBox = document.getElementById("tradesExportAlertMsg");
-  const hosts = API_HOSTS;
-  let profilesList = [];
+  const [profRes, lbRes] = await Promise.all([
+    popupAuthFetch("/api/paper/profiles"),
+    popupAuthFetch("/api/paper/leaderboard"),
+  ]);
 
-  for (const host of hosts) {
-    try {
-      const res = await fetch(`${host}/api/paper/profiles`).then((r) =>
-        r.ok ? r.json() : null,
-      );
-      if (res && Array.isArray(res.profiles) && res.profiles.length > 0) {
-        profilesList = res.profiles;
-        break;
-      }
-    } catch (e) {}
-  }
+  const profMap = new Map();
+  const addCand = (p) => {
+    const u = typeof p === "string" ? p : p?.user_name || p?.name;
+    if (!u || u.includes("ALL USERS")) return;
+    profMap.set(u, { ...(profMap.get(u) || {}), ...(typeof p === "object" ? p : { user_name: u }), user_name: u });
+  };
+  const pArr = Array.isArray(profRes) ? profRes : profRes?.profiles || [];
+  const lArr = Array.isArray(lbRes) ? lbRes : lbRes?.leaderboard || [];
+  pArr.forEach(addCand);
+  lArr.forEach(addCand);
+  const profilesList = Array.from(profMap.values());
 
   const activeProfiles = profilesList.filter((p) => {
     const pnl = Number(p.net_pnl || 0);
@@ -1617,24 +1686,13 @@ function setupGsheetSyncControls() {
     const activeUsers = Array.from(candidateSet);
     const rows = [];
 
-    // Fetch trades + session state per profile and compute strictly current-day (todayKey) metrics
+    // Fetch trades + session state per profile with JWT auth and compute strictly current-day (todayKey) metrics
     const perProfileResults = await Promise.all(
       activeUsers.map(async (userName) => {
-        let tradesData = null;
-        let sessionData = null;
-        for (const h of hosts) {
-          try {
-            const [tRes, sRes] = await Promise.all([
-              fetch(`${h}/api/paper/trades?user=${encodeURIComponent(userName)}&limit=10000`).then((r) => (r.ok ? r.json() : null)),
-              fetch(`${h}/api/paper/session/state?user=${encodeURIComponent(userName)}`).then((r) => (r.ok ? r.json() : null)),
-            ]);
-            if (tRes || sRes) {
-              tradesData = tRes;
-              sessionData = sRes;
-              break;
-            }
-          } catch (e) {}
-        }
+        const [tradesData, sessionData] = await Promise.all([
+          popupAuthFetch(`/api/paper/trades?user=${encodeURIComponent(userName)}&limit=10000`),
+          popupAuthFetch(`/api/paper/session/state?user=${encodeURIComponent(userName)}`),
+        ]);
 
         const rawClosedTrades = tradesData && Array.isArray(tradesData.trades) ? tradesData.trades : [];
         const rawOpenPositions = sessionData && Array.isArray(sessionData.active_positions) ? sessionData.active_positions : [];
@@ -1888,71 +1946,66 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
   }
 
-  // Fetch live profiles directly from API
+  // Fetch live profiles directly from API with JWT auth (merges profiles + leaderboard for ALL profiles)
   async function fetchLiveProfiles() {
-    const hosts = API_HOSTS;
-    for (const host of hosts) {
-      try {
-        const res = await fetch(`${host}/api/paper/profiles`);
-        if (res.ok) {
-          const data = await res.json();
-          const list = Array.isArray(data) ? data : data.profiles || [];
-          if (list && list.length > 0) {
-            cachedProfiles = list;
-            chrome.storage.local.set({ fg_profiles_cache: list });
-            updatePopupUi({ profiles: list, profile: currentProfile });
-            renderDailyPnlView();
-            return list;
-          }
-        }
-      } catch (e) {}
+    const [data, lbData] = await Promise.all([
+      popupAuthFetch("/api/paper/profiles"),
+      popupAuthFetch("/api/paper/leaderboard"),
+    ]);
+    const profMap = new Map();
+    const addCand = (p) => {
+      const u = typeof p === "string" ? p : p?.user_name || p?.name;
+      if (!u || u.includes("ALL USERS")) return;
+      profMap.set(u, { ...(profMap.get(u) || {}), ...(typeof p === "object" ? p : { user_name: u }), user_name: u });
+    };
+    const pArr = Array.isArray(data) ? data : data?.profiles || [];
+    const lArr = Array.isArray(lbData) ? lbData : lbData?.leaderboard || [];
+    pArr.forEach(addCand);
+    lArr.forEach(addCand);
+    const list = Array.from(profMap.values());
+    if (list.length > 0) {
+      cachedProfiles = list;
+      chrome.storage.local.set({ fg_profiles_cache: list });
+      updatePopupUi({ profiles: list, profile: currentProfile });
+      renderDailyPnlView();
+      return list;
     }
   }
 
   // Directly fetch session data + today's trades for selected profile from server
   async function fetchAndApplyProfileSession(profileName) {
     if (!profileName) return;
-    const hosts = API_HOSTS;
-    for (const host of hosts) {
-      try {
-        const [res, tRes] = await Promise.all([
-          fetch(`${host}/api/paper/session/state?user=${encodeURIComponent(profileName)}`),
-          fetch(`${host}/api/paper/trades?user=${encodeURIComponent(profileName)}&limit=10000`).catch(() => null),
-        ]);
-        if (res.ok) {
-          const data = await res.json();
-          const tData = tRes && tRes.ok ? await tRes.json().catch(() => null) : null;
-          if (currentProfile === profileName) {
-            const acc = data.account || {};
-            const positions = data.active_positions || [];
-            if (tData && Array.isArray(tData.trades)) {
-              const { dateKey: todayKey } = getIstDateInfoPopup();
-              const { dayClosedTrades, dayOpenPositions } = filterCurrentDayTradesPopup(
-                tData.trades,
-                positions,
-                todayKey,
-              );
-              const metrics = computeDailyMetricsPopup(dayClosedTrades, dayOpenPositions);
-              const initCap = Number(acc.initial_capital) || 100000;
-              acc.today_pnl = metrics.totalPnl;
-              acc.today_realized_pnl = metrics.realizedPnl;
-              acc.today_unrealized_pnl = metrics.unrealizedPnl;
-              acc.today_charges = metrics.charges;
-              acc.today_trades_count = metrics.tradesCount;
-              acc.today_return_pct = Number(((metrics.totalPnl / initCap) * 100).toFixed(2));
-            }
-            updatePopupUi({
-              profile: profileName,
-              account: acc,
-              positions: positions,
-              status: data.status || "RUNNING",
-              leaderboard: cachedLeaderboard,
-              profiles: cachedProfiles,
-            });
-            return;
-          }
-        }
-      } catch (e) {}
+    const [data, tData] = await Promise.all([
+      popupAuthFetch(`/api/paper/session/state?user=${encodeURIComponent(profileName)}`),
+      popupAuthFetch(`/api/paper/trades?user=${encodeURIComponent(profileName)}&limit=10000`),
+    ]);
+    if (data && currentProfile === profileName) {
+      const acc = data.account || {};
+      const positions = data.active_positions || [];
+      if (tData && Array.isArray(tData.trades)) {
+        const { dateKey: todayKey } = getIstDateInfoPopup();
+        const { dayClosedTrades, dayOpenPositions } = filterCurrentDayTradesPopup(
+          tData.trades,
+          positions,
+          todayKey,
+        );
+        const metrics = computeDailyMetricsPopup(dayClosedTrades, dayOpenPositions);
+        const initCap = Number(acc.initial_capital) || 100000;
+        acc.today_pnl = metrics.totalPnl;
+        acc.today_realized_pnl = metrics.realizedPnl;
+        acc.today_unrealized_pnl = metrics.unrealizedPnl;
+        acc.today_charges = metrics.charges;
+        acc.today_trades_count = metrics.tradesCount;
+        acc.today_return_pct = Number(((metrics.totalPnl / initCap) * 100).toFixed(2));
+      }
+      updatePopupUi({
+        profile: profileName,
+        account: acc,
+        positions: positions,
+        status: data.status || "RUNNING",
+        leaderboard: cachedLeaderboard,
+        profiles: cachedProfiles,
+      });
     }
   }
 
@@ -1997,6 +2050,9 @@ document.addEventListener("DOMContentLoaded", async () => {
           changes.fg_daily_pnl_history.newValue,
         );
         renderDailyPnlView();
+      }
+      if (changes.fg_access_token !== undefined || changes.fg_auth_required !== undefined || changes.fg_auth_user !== undefined) {
+        refreshAuthBannerState();
       }
       if (changes.fg_latest_data) {
         updatePopupUi(changes.fg_latest_data.newValue);
@@ -2067,4 +2123,79 @@ document.addEventListener("DOMContentLoaded", async () => {
       });
     });
   }
+
+  // Auth Banner & Login/Logout Controls
+  async function refreshAuthBannerState() {
+    const st = await chrome.storage.local.get(["fg_access_token", "fg_auth_required", "fg_auth_user"]);
+    const hasToken = Boolean(st?.fg_access_token);
+    const authReq = st?.fg_auth_required === true;
+    const user = st?.fg_auth_user || null;
+
+    const loginCard = document.getElementById("authLoginCard");
+    const userStrip = document.getElementById("authUserStrip");
+    const userLabel = document.getElementById("authUserLabel");
+
+    if (!hasToken || authReq) {
+      if (loginCard) loginCard.style.display = "block";
+      if (userStrip) userStrip.style.display = "none";
+    } else {
+      if (loginCard) loginCard.style.display = "none";
+      if (userStrip) userStrip.style.display = "flex";
+      if (userLabel) {
+        const displayName = user?.full_name || user?.trading_profile_name || user?.email || user?.username || "Signed in";
+        userLabel.textContent = displayName;
+        userLabel.title = user?.email ? `Signed in as ${user.email}` : displayName;
+      }
+    }
+  }
+
+  const authLoginForm = document.getElementById("authLoginForm");
+  if (authLoginForm) {
+    authLoginForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const emailEl = document.getElementById("authEmailInput");
+      const passEl = document.getElementById("authPasswordInput");
+      const btnLogin = document.getElementById("btnAuthLogin");
+      const errBox = document.getElementById("authLoginError");
+
+      const email = (emailEl?.value || "").trim();
+      const password = passEl?.value || "";
+      if (!email || !password) return;
+
+      if (btnLogin) {
+        btnLogin.disabled = true;
+        btnLogin.textContent = "Signing In...";
+      }
+      if (errBox) errBox.style.display = "none";
+
+      chrome.runtime.sendMessage({ type: "AUTH_LOGIN", email, password }, (res) => {
+        if (btnLogin) {
+          btnLogin.disabled = false;
+          btnLogin.textContent = "Sign In";
+        }
+        if (res && res.success) {
+          if (passEl) passEl.value = "";
+          refreshAuthBannerState();
+          fetchLiveProfiles();
+          chrome.runtime.sendMessage({ type: "FORCE_REFRESH" });
+        } else {
+          if (errBox) {
+            errBox.textContent = res?.error || "Login failed. Check credentials.";
+            errBox.style.display = "block";
+          }
+        }
+      });
+    });
+  }
+
+  const btnAuthLogout = document.getElementById("btnAuthLogout");
+  if (btnAuthLogout) {
+    btnAuthLogout.addEventListener("click", () => {
+      chrome.runtime.sendMessage({ type: "AUTH_LOGOUT" }, () => {
+        refreshAuthBannerState();
+      });
+    });
+  }
+
+  refreshAuthBannerState();
 });
