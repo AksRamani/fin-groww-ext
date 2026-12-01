@@ -9,7 +9,12 @@ A high-frequency Chrome extension (Manifest V3) that docks a professional tradin
 ### 1. Professional Trading Status Bar on All Browser Tabs
 - **Zero Page Interference**: Injected into every page inside an isolated **Shadow DOM** (`#fingroww-statusbar-host`) with `position: fixed !important; bottom: 0; width: 100%; height: 38px; z-index: 2147483647 !important;`. Host page CSS, layout resets, and frameworks cannot break its styling.
 - **SPA & Framework Resilient**: A background `MutationObserver` continuously ensures the bar stays mounted across React/Vue/Angular client-side route changes and dynamic DOM updates.
-- **Glassmorphism & High-End Financial UI**: Dark translucent acrylic styling with backdrop blur, polished typography, tabular numeric alignment, and sleek status chips.
+- **Glassmorphism & High-End Financial UI**: Dark translucent acrylic styling with backdrop blur, inline SVG icons, tabular numeric alignment, and sleek status chips.
+- **Accessibility & Motion Support**: Semantic `<button>` and `tablist`/`tab` ARIA roles, `aria-expanded` / `aria-label` attributes, `:focus-visible` keyboard focus rings, and `@media (prefers-reduced-motion: reduce)` support.
+
+### 1b. Authentication & Session Sync
+- **JWT Bearer Auth & Auto-Refresh**: Authenticates API requests via JWT Bearer tokens with automatic token refresh and cross-tab token synchronization.
+- **Popup Sign-In Gate**: Dedicated sign-in form with accessible `Email Address` and `Password` labels to unlock all-profiles sync, live positions, CSV exports, and Google Sheets integration.
 
 ### 2. Live Open Positions Sorted from Highest Profit to Highest Loss
 - **Smart P&L Ordering**: Open positions are automatically sorted descending from highest profit down to largest loss across the bottom ticker, drawer table, and popup view.
@@ -48,8 +53,8 @@ A high-frequency Chrome extension (Manifest V3) that docks a professional tradin
   - At **3:30 PM IST**, both the status bar and the pill automatically hide completely.
   - At **9:00 AM IST**, they automatically re-appear across all open tabs.
 - **Popup Override Setting**:
-  - Open the extension toolbar popup to view the live market status (`🟢 Open` / `🔴 Closed`).
-  - Toggle **"Show Bar & Pill After Market Closes"** to keep the bar and pill visible after market hours for reviewing past trades and analytics.
+  - Open the extension toolbar popup to view the live market status (`Open` / `Closed`).
+  - Toggle **"Show Bar, Pill & Badge After Market Closes"** to keep the bar and pill visible after market hours for reviewing past trades and analytics.
 
 ### 6. Day-to-Day Profit & Loss Storage (Strictly Real Profile-by-Profile Data)
 - **100% Real Server Data Only**: Zero dummy, mock, or seeded past dates data. Only captures actual trading activity from live profiles that executed trades or booked profit/loss.
@@ -64,8 +69,8 @@ A high-frequency Chrome extension (Manifest V3) that docks a professional tradin
   - **Net Total after Charges**: Live deduction ($\text{Total P\&L} - \text{Charges \& Taxes}$) displayed on every daily ledger card.
   - **Win Rate %**: Calculated win percentage (`winDays / totalDays * 100`).
 - **Dual-Surface Availability**:
-  - Available inside the extension popup under the **📅 Day-to-Day P&L** tab.
-  - Available inside the in-page bottom status bar drawer under the **📅 Day-to-Day P&L** tab.
+  - Available inside the extension popup under the **Day-to-Day P&L** tab.
+  - Available inside the in-page bottom status bar drawer under the **Day-to-Day P&L** tab.
 
 ### 7. Google Sheets End-of-Day Auto-Sync & CSV Export (Daily Tables Ledger)
 - **Automatic Sync at Market Close (3:30 PM IST)**: At the end of the day after 3:30 PM IST, the extension gathers all profile data for profiles that made trades or booked profit/loss, and automatically syncs them to your connected Google Sheet (`Daily PnL Ledger`).
@@ -82,9 +87,9 @@ A high-frequency Chrome extension (Manifest V3) that docks a professional tradin
   10. **Last Synced At**
 - **Smart Upsert & Concurrency Lock**: Uses `LockService` in Apps Script so repeated syncs on the same day update existing rows in place without creating duplicates.
 - **Popup Controls**:
-  - **⚙️ Config Drawer**: Save your Google Apps Script Webhook URL and toggle auto-sync.
-  - **📤 Sync to Sheet Now**: One-click manual sync for immediate export with live progress feedback.
-  - **📥 Daily Ledger CSV**: One-click offline export downloading the profile ledger as a `.csv` file.
+  - **Config**: Save your Google Apps Script Webhook URL and toggle auto-sync.
+  - **Sync to Sheet Now**: One-click manual sync for immediate export with live spinning/check/alert SVG feedback.
+  - **All Profiles CSVs / Selected Profile CSV**: One-click offline CSV exports from the Day-to-Day P&L panel.
 
 ### 8. End-of-Day Complete Trade Details CSV Auto-Download for All Profiles in Profit or Loss (150+ Trades)
 - **Destination Folder**: **`D:\Tred CSVs`**
@@ -103,8 +108,8 @@ A high-frequency Chrome extension (Manifest V3) that docks a professional tradin
   - **Trade Lifecycle & Exit Reason**: Exit Reason (e.g., `TARGET_HIT`, `STOP_LOSS`, `TRAILING_SL`, `BREAKEVEN_STOP_HIT`, `MANUAL_EXIT`, `OPEN_POSITION`), Entry Time, Exit Time, Holding Duration.
   - **Advanced Signals & Rationale**: Strategy Name, Trailing Stop State, Slippage (₹), Allocated Margin / Capital (₹), Expiry Date, and Full Signal Rationale.
 - **Manual 1-Click Export Everywhere**:
-  - **Toolbar Popup**: `📥 Download All Profiles CSVs (Loss & Profit)` button to export all individual CSVs with one click, plus `📑 Selected Profile CSV Only`.
-  - **In-Page Bottom Status Bar Drawer**: Dedicated `📥 All Profiles CSVs` button in the drawer header to download instantly from any web page without opening the popup.
+  - **Toolbar Popup**: **All Profiles CSVs** button to export all individual CSVs with one click, plus **Selected Profile CSV**.
+  - **In-Page Bottom Status Bar Drawer**: Dedicated **All Profiles CSVs** and **Selected Profile CSV** buttons in the drawer header to download instantly from any web page without opening the popup.
   - **Auto-Download Toggle**: Switch on/off automatic 3:30 PM multi-profile CSV download at any time in popup settings.
 
 ### 9. Real-Time Synchronization & Stale-While-Revalidate Engine
@@ -127,15 +132,16 @@ A high-frequency Chrome extension (Manifest V3) that docks a professional tradin
 | Shortcut / Control | Action |
 | :--- | :--- |
 | **`Alt + S`** | Toggle minimize/restore between full bottom bar and floating pill |
+| **`Alt + A`** | Toggle floating pill & status bar visibility |
 | **`—` Button** | Minimize bottom status bar into the floating pill |
 | **`▲` Button** | Toggle detailed positions drawer table & daily P&L |
-| **`📥 Export Trades CSV`** | Fetch and download complete trade-by-trade CSV (profit, loss, exit reason, prices) for selected profile |
-| **`⚡ Open Positions` Tab** | View and exit live sorted open trades |
-| **`📅 Day-to-Day P&L` Tab** | View day-to-day profit & loss history and user analytics |
-| **`📤 Sync to Sheet Now`** | Immediately sync day-to-day ledger to Google Sheet |
-| **`📥 Daily Ledger`** | Download complete historical daily ledger as a CSV file |
+| **`Selected Profile CSV`** | Fetch and download complete trade-by-trade CSV (profit, loss, exit reason, prices) for selected profile |
+| **`All Profiles CSVs`** | Download individual trade CSVs for all profiles in profit or loss plus master combined CSV |
+| **`Open Positions` Tab** | View and exit live sorted open trades |
+| **`Day-to-Day P&L` Tab** | View day-to-day profit & loss history and user analytics |
+| **`Sync to Sheet Now`** | Immediately sync day-to-day ledger to Google Sheet |
 | **`✕ Exit` Button** | Manually exit that specific open trade immediately |
-| **`↻` Button** | Force immediate live sync & NSE market tick |
+| **Refresh (`↻`) Button** | Force immediate live sync & NSE market tick |
 | **`⠿` Drag Handle** | Click & drag the minimized pill to reposition anywhere on the screen |
 
 ---
@@ -148,6 +154,15 @@ A high-frequency Chrome extension (Manifest V3) that docks a professional tradin
 4. To apply any new updates:
    - Click the **Reload (↻)** icon on the extension card in `chrome://extensions/`.
    - Refresh any open browser tabs (`Ctrl + F5`).
+
+---
+
+## 🧪 Tests & Syntax Checks
+
+```bash
+npm test    # Run unit tests in tests/utils.test.js (node --test)
+npm run check  # Run node --check across all JavaScript files
+```
 
 ---
 
