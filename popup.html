@@ -56,8 +56,14 @@
     </div>
     <div class="auth-card-desc">Authenticate to sync all profiles, live positions, CSV exports &amp; Google Sheets.</div>
     <form id="authLoginForm" class="auth-form">
-      <input type="email" id="authEmailInput" class="auth-input" placeholder="Email address" required autocomplete="email">
-      <input type="password" id="authPasswordInput" class="auth-input" placeholder="Password" required autocomplete="current-password">
+      <div class="auth-field">
+        <label for="authEmailInput" class="label-xs auth-field-label">Email Address</label>
+        <input type="email" id="authEmailInput" class="auth-input" placeholder="you@example.com" required autocomplete="email">
+      </div>
+      <div class="auth-field">
+        <label for="authPasswordInput" class="label-xs auth-field-label">Password</label>
+        <input type="password" id="authPasswordInput" class="auth-input" placeholder="Enter your password" required autocomplete="current-password">
+      </div>
       <button type="submit" id="btnAuthLogin" class="btn-auth-primary">Sign In</button>
     </form>
     <div id="authLoginError" class="auth-error-msg" style="display: none;"></div>

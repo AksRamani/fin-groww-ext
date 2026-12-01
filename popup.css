@@ -332,6 +332,16 @@ body {
   gap: 8px;
 }
 
+.auth-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.auth-field-label {
+  margin-bottom: 0;
+}
+
 .auth-input {
   width: 100%;
   background: var(--bg-main);

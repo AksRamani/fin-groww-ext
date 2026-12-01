@@ -841,7 +841,7 @@ async function exportSelectedProfileTradesCsv() {
         if (chrome.runtime.lastError) {
           if (alertBox) {
             alertBox.className = "trades-export-msg error";
-            alertBox.textContent = `⚠️ ${chrome.runtime.lastError.message || "Background worker unavailable. Please retry."}`;
+            alertBox.textContent = `${chrome.runtime.lastError.message || "Background worker unavailable. Please retry."}`;
             alertBox.style.display = "block";
           }
           return;
@@ -850,7 +850,7 @@ async function exportSelectedProfileTradesCsv() {
         if (res && res.success) {
           if (alertBox) {
             alertBox.className = "trades-export-msg success";
-            alertBox.textContent = `✅ Successfully exported ${res.count} trades for ${targetProfile} to ${res.filename}!`;
+            alertBox.textContent = `Successfully exported ${res.count} trades for ${targetProfile} to ${res.filename}.`;
             alertBox.style.display = "block";
           }
           // Trigger browser download if background downloadId not created
@@ -863,7 +863,7 @@ async function exportSelectedProfileTradesCsv() {
         } else {
           if (alertBox) {
             alertBox.className = "trades-export-msg error";
-            alertBox.textContent = `⚠️ ${res?.error || "No trade details found for this profile."}`;
+            alertBox.textContent = `${res?.error || "No trade details found for this profile."}`;
             alertBox.style.display = "block";
           }
         }
@@ -920,7 +920,7 @@ async function exportAllProfilesTradesCsvAction() {
         if (chrome.runtime.lastError) {
           if (alertBox) {
             alertBox.className = "trades-export-msg error";
-            alertBox.textContent = `⚠️ ${chrome.runtime.lastError.message || "Background worker unavailable. Please retry."}`;
+            alertBox.textContent = `${chrome.runtime.lastError.message || "Background worker unavailable. Please retry."}`;
             alertBox.style.display = "block";
           }
           return;
@@ -929,7 +929,7 @@ async function exportAllProfilesTradesCsvAction() {
         if (res && res.success) {
           if (alertBox) {
             alertBox.className = "trades-export-msg success";
-            alertBox.textContent = `✅ ${res.message || `Successfully downloaded ${res.exportedCount} individual CSV files (${res.totalTradesCount} trades)!`}`;
+            alertBox.textContent = `${res.message || `Successfully downloaded ${res.exportedCount} individual CSV files (${res.totalTradesCount} trades).`}`;
             alertBox.style.display = "block";
           }
           // If background downloads were not triggered, fallback to browser download
@@ -1075,13 +1075,24 @@ function setupGsheetSyncControls() {
     }
   }
 
+  const defaultConfigHtml = btnToggleConfig ? btnToggleConfig.innerHTML : "Config";
+  const defaultSyncIconHtml = syncIcon ? syncIcon.innerHTML : "";
+  const svgCheck = `<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
+  const svgAlert = `<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>`;
+
   // Toggle Config Drawer
   if (btnToggleConfig && configBox) {
+    btnToggleConfig.setAttribute("aria-expanded", "false");
     btnToggleConfig.addEventListener("click", () => {
       const isHidden = configBox.style.display === "none";
       configBox.style.display = isHidden ? "block" : "none";
-      btnToggleConfig.textContent = isHidden ? "✕ Close" : "⚙️ Config";
-      if (isHidden && txtUrl) txtUrl.focus();
+      btnToggleConfig.setAttribute("aria-expanded", isHidden ? "true" : "false");
+      if (isHidden) {
+        btnToggleConfig.textContent = "✕ Close";
+        if (txtUrl) txtUrl.focus();
+      } else {
+        btnToggleConfig.innerHTML = defaultConfigHtml;
+      }
     });
   }
 
@@ -1129,7 +1140,10 @@ function setupGsheetSyncControls() {
         const url = res.fg_gsheet_url || txtUrl?.value?.trim();
         if (!url) {
           if (configBox) configBox.style.display = "block";
-          if (btnToggleConfig) btnToggleConfig.textContent = "✕ Close";
+          if (btnToggleConfig) {
+            btnToggleConfig.setAttribute("aria-expanded", "true");
+            btnToggleConfig.textContent = "✕ Close";
+          }
           if (txtUrl) {
             txtUrl.focus();
             alert(
@@ -1141,25 +1155,29 @@ function setupGsheetSyncControls() {
 
         if (url.includes("docs.google.com/spreadsheets")) {
           alert(
-            "⚠️ You pasted the Google Sheet URL!\n\nPlease deploy the Apps Script Web App and paste the URL ending in /exec (see Config).",
+            "You pasted the Google Sheet URL!\n\nPlease deploy the Apps Script Web App and paste the URL ending in /exec (see Config).",
           );
           return;
         }
 
         btnSyncNow.disabled = true;
-        if (syncIcon) syncIcon.textContent = "⏳";
+        if (syncIcon) {
+          syncIcon.innerHTML = defaultSyncIconHtml;
+          syncIcon.classList.add("spinning");
+        }
         if (syncMsg) syncMsg.textContent = "Syncing records to Google Sheet...";
 
         chrome.runtime.sendMessage(
           { type: "SYNC_GOOGLE_SHEET", options: { url } },
           (syncRes) => {
             btnSyncNow.disabled = false;
+            if (syncIcon) syncIcon.classList.remove("spinning");
             const errMsg =
               chrome.runtime.lastError?.message ||
               (syncRes && !syncRes.success ? syncRes.error : null);
 
             if (syncRes && syncRes.success) {
-              if (syncIcon) syncIcon.textContent = "✅";
+              if (syncIcon) syncIcon.innerHTML = svgCheck;
               if (syncMsg)
                 syncMsg.textContent = `Synced ${syncRes.count} rows successfully to Google Sheet!`;
               updateGsheetStatusUi({
@@ -1168,7 +1186,7 @@ function setupGsheetSyncControls() {
                 fg_gsheet_last_sync_msg: `Synced ${syncRes.count} rows`,
               });
             } else {
-              if (syncIcon) syncIcon.textContent = "⚠️";
+              if (syncIcon) syncIcon.innerHTML = svgAlert;
               const msg = errMsg || "Sync failed";
               if (syncMsg) syncMsg.textContent = `Sync failed: ${msg}`;
               updateGsheetStatusUi({
@@ -1179,7 +1197,7 @@ function setupGsheetSyncControls() {
             }
 
             setTimeout(() => {
-              if (syncIcon) syncIcon.textContent = "📤";
+              if (syncIcon) syncIcon.innerHTML = defaultSyncIconHtml;
             }, 3000);
           },
         );

@@ -33,10 +33,42 @@
   } = globalThis.FinGrowwUtils;
 
   const STATUSBAR_CSS = `
+    :host {
+      --fg-bg-main: #06090e;
+      --fg-bg-card: #0d131f;
+      --fg-bg-elevated: #111a2b;
+      --fg-border: #1e293b;
+      --fg-text-main: #f8fafc;
+      --fg-text-muted: #cbd5e1;
+      --fg-text-dim: #94a3b8;
+      --fg-cyan: #38bdf8;
+      --fg-green: #22c55e;
+      --fg-red: #ef4444;
+      --fg-gold: #fbbf24;
+    }
+
     * {
       box-sizing: border-box !important;
       margin: 0 !important;
       padding: 0 !important;
+    }
+
+    :focus-visible {
+      outline: 2px solid #38bdf8 !important;
+      outline-offset: 2px !important;
+    }
+
+    .fg-ui-icon {
+      width: 13px !important;
+      height: 13px !important;
+      display: inline-block !important;
+      vertical-align: middle !important;
+      flex-shrink: 0 !important;
+    }
+
+    .fg-ui-icon-sm {
+      width: 11px !important;
+      height: 11px !important;
     }
 
     /* Fixed Bottom Status Bar Container */
@@ -603,7 +635,7 @@
 
     .fg-drawer-tab {
       background: transparent !important;
-      border: none !important;
+      border: 1px solid transparent !important;
       color: #94a3b8 !important;
       font-family: inherit !important;
       font-size: 11px !important;
@@ -612,7 +644,10 @@
       border-radius: 4px !important;
       cursor: pointer !important;
       transition: all 0.15s ease !important;
-      outline: none !important;
+      display: inline-flex !important;
+      align-items: center !important;
+      gap: 5px !important;
+      white-space: nowrap !important;
     }
 
     .fg-drawer-tab:hover {
@@ -812,6 +847,10 @@
       font-size: 13px !important;
       color: #f8fafc !important;
       letter-spacing: 0.3px !important;
+      display: inline-flex !important;
+      align-items: center !important;
+      gap: 6px !important;
+      white-space: nowrap !important;
     }
 
     .fg-drawer-select {
@@ -830,11 +869,15 @@
       font-size: 11px !important;
       font-weight: 600 !important;
       font-variant-numeric: tabular-nums !important;
-      color: #94a3b8 !important;
+      color: #cbd5e1 !important;
       padding: 3px 9px !important;
       background: rgba(255, 255, 255, 0.04) !important;
       border: 1px solid rgba(255, 255, 255, 0.08) !important;
       border-radius: 6px !important;
+      display: inline-flex !important;
+      align-items: center !important;
+      gap: 5px !important;
+      white-space: nowrap !important;
     }
 
     .fg-drawer-actions {
@@ -853,6 +896,10 @@
       font-weight: 600 !important;
       cursor: pointer !important;
       transition: all 0.2s ease !important;
+      display: inline-flex !important;
+      align-items: center !important;
+      gap: 5px !important;
+      white-space: nowrap !important;
     }
 
     .fg-btn-close-all:hover {
@@ -873,6 +920,9 @@
       cursor: pointer !important;
       transition: all 0.2s ease !important;
       white-space: nowrap !important;
+      display: inline-flex !important;
+      align-items: center !important;
+      gap: 5px !important;
     }
 
     .fg-btn-export-all-trades:hover {
@@ -893,6 +943,9 @@
       cursor: pointer !important;
       transition: all 0.2s ease !important;
       white-space: nowrap !important;
+      display: inline-flex !important;
+      align-items: center !important;
+      gap: 5px !important;
     }
 
     .fg-btn-export-trades:hover {
@@ -1028,6 +1081,17 @@
       gap: 8px !important;
       transition: opacity 0.3s ease !important;
     }
+
+    @media (prefers-reduced-motion: reduce) {
+      *,
+      *::before,
+      *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+      }
+    }
   `;
 
   let currentProfile = "Aks-new-55k";
@@ -1117,6 +1181,27 @@
     }, 2800);
   }
 
+  function fgSvg(name, sizeClass = "") {
+    const cls = `fg-ui-icon ${sizeClass}`.trim();
+    const icons = {
+      zap: `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>`,
+      trophy: `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"></path><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"></path><path d="M4 22h16"></path><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"></path><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"></path><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"></path></svg>`,
+      wallet: `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"></path><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"></path><path d="M18 12a2 2 0 0 0 0 4h4v-4Z"></path></svg>`,
+      download: `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>`,
+      file: `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>`,
+      alert: `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>`,
+      calendar: `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>`,
+      user: `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>`,
+      users: `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M22 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>`,
+      trendUp: `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"></polyline><polyline points="16 7 22 7 22 13"></polyline></svg>`,
+      trendDown: `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 17 13.5 8.5 8.5 13.5 2 7"></polyline><polyline points="16 17 22 17 22 11"></polyline></svg>`,
+      target: `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><circle cx="12" cy="12" r="6"></circle><circle cx="12" cy="12" r="2"></circle></svg>`,
+      refresh: `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.19"/></svg>`,
+      activity: `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>`
+    };
+    return icons[name] || "";
+  }
+
   // Create or retrieve Shadow Host
   function createShadowContainer() {
     if (document.getElementById("fingroww-statusbar-host")) {
@@ -1152,40 +1237,40 @@
     drawer.innerHTML = `
       <div class="fg-drawer-header">
         <div class="fg-drawer-title-group">
-          <span class="fg-drawer-title">⚡ FinGroww Live Positions & Details</span>
-          <select class="fg-drawer-select" id="fg-drawer-profile-select" title="Switch Trader Profile">
+          <span class="fg-drawer-title">${fgSvg("zap")} <span>FinGroww Live Positions &amp; Details</span></span>
+          <select class="fg-drawer-select" id="fg-drawer-profile-select" title="Switch Trader Profile" aria-label="Switch Trader Profile">
             <!-- Dynamically populated -->
           </select>
-          <span class="fg-drawer-meta-pill" id="fg-drawer-rank">🏆 Rank #--</span>
-          <span class="fg-drawer-meta-pill" id="fg-drawer-equity">💰 Equity: ₹0</span>
+          <span class="fg-drawer-meta-pill" id="fg-drawer-rank">${fgSvg("trophy", "fg-ui-icon-sm")} <span id="fg-drawer-rank-text">Rank #--</span></span>
+          <span class="fg-drawer-meta-pill" id="fg-drawer-equity">${fgSvg("wallet", "fg-ui-icon-sm")} <span id="fg-drawer-equity-text">Equity: ₹0</span></span>
         </div>
         <div class="fg-drawer-actions">
           <button type="button" class="fg-btn-export-all-trades" id="fg-btn-export-all-trades" title="Download individual CSV files for all profiles in profit or loss + master combined CSV">
-            📥 All Profiles CSVs
+            ${fgSvg("download", "fg-ui-icon-sm")} <span>All Profiles CSVs</span>
           </button>
           <button type="button" class="fg-btn-export-trades" id="fg-btn-export-trades" title="Export all trade details (loss, profit, exit reason) for selected profile as CSV">
-            📑 Selected Profile CSV
+            ${fgSvg("file", "fg-ui-icon-sm")} <span>Selected Profile CSV</span>
           </button>
           <button type="button" class="fg-btn-close-all" id="fg-btn-close-all" title="Close all open trades for this profile">
-            <span>⚠️</span> Exit All Positions
+            ${fgSvg("alert", "fg-ui-icon-sm")} <span>Exit All Positions</span>
           </button>
-          <button type="button" class="fg-btn-icon" id="fg-drawer-refresh-btn" title="Refresh Live Data">↻</button>
-          <button type="button" class="fg-btn-icon" id="fg-drawer-close-btn" title="Close Drawer Table">✕</button>
+          <button type="button" class="fg-btn-icon" id="fg-drawer-refresh-btn" title="Refresh Live Data" aria-label="Refresh Live Data">${fgSvg("refresh", "fg-ui-icon-sm")}</button>
+          <button type="button" class="fg-btn-icon" id="fg-drawer-close-btn" title="Close Drawer Table" aria-label="Close Drawer Table">✕</button>
         </div>
       </div>
       <div class="fg-drawer-tabs-bar">
-        <div class="fg-drawer-tabs">
-          <button type="button" class="fg-drawer-tab fg-tab-active" id="fg-tab-positions">
-            ⚡ Open Positions (<span id="fg-tab-positions-count">0</span>)
+        <div class="fg-drawer-tabs" role="tablist">
+          <button type="button" class="fg-drawer-tab fg-tab-active" id="fg-tab-positions" role="tab" aria-selected="true">
+            ${fgSvg("activity", "fg-ui-icon-sm")} <span>Open Positions (<span id="fg-tab-positions-count">0</span>)</span>
           </button>
-          <button type="button" class="fg-drawer-tab" id="fg-tab-daily-pnl">
-            📅 Day-to-Day P&L
+          <button type="button" class="fg-drawer-tab" id="fg-tab-daily-pnl" role="tab" aria-selected="false">
+            ${fgSvg("calendar", "fg-ui-icon-sm")} <span>Day-to-Day P&amp;L</span>
           </button>
         </div>
         <div class="fg-drawer-tab-actions" id="fg-drawer-daily-actions" style="display:none;align-items:center;gap:8px;">
-          <label style="font-size:11px;color:#94a3b8;font-weight:600;">Trader:</label>
+          <label for="fg-drawer-daily-user-select" style="font-size:11px;color:#94a3b8;font-weight:600;">Trader:</label>
           <select class="fg-drawer-select" id="fg-drawer-daily-user-select" title="Filter Day-to-Day P&L by Trader">
-            <option value="ALL">👥 All Active Users (Combined)</option>
+            <option value="ALL">All Active Users (Combined)</option>
           </select>
         </div>
       </div>
@@ -1217,20 +1302,20 @@
       <!-- Left: Profile selector chip, Overall P&L & Running Rank -->
       <div class="fg-bar-left">
         <div class="fg-profile-select-chip" title="Selected Profile (syncs across all tabs in real-time)">
-          <span class="fg-chip-icon">👤</span>
+          <span class="fg-chip-icon">${fgSvg("user", "fg-ui-icon-sm")}</span>
           <select id="fg-bar-profile-select" aria-label="Select Trading Profile">
             <option value="${currentProfile}">${currentProfile}</option>
           </select>
         </div>
 
-        <div class="fg-pnl-badge fg-pnl-neutral" id="fg-pnl-badge" title="Today's P&L (Click to open Drawer Table)">
-          <span id="fg-pnl-icon">📈</span>
-          <span id="fg-pnl-val">P&L: ₹0.00</span>
+        <button type="button" class="fg-pnl-badge fg-pnl-neutral" id="fg-pnl-badge" title="Today's P&L (Click to open Drawer Table)" aria-expanded="false">
+          <span id="fg-pnl-icon">${fgSvg("trendUp", "fg-ui-icon-sm")}</span>
+          <span id="fg-pnl-val">P&amp;L: ₹0.00</span>
           <span id="fg-pnl-pct" style="font-size:11px;opacity:0.85;">(0.00%)</span>
-        </div>
+        </button>
 
         <div class="fg-rank-badge" id="fg-rank-badge" title="Rank among running profiles">
-          <span>🏆</span>
+          ${fgSvg("trophy", "fg-ui-icon-sm")}
           <span id="fg-rank-text">Rank #-- Running</span>
         </div>
       </div>
@@ -1249,15 +1334,15 @@
           <span id="fg-engine-status-text">LIVE</span>
         </div>
 
-        <button type="button" class="fg-btn-icon" id="fg-btn-refresh" title="Real-time Sync Now">
-          <span id="fg-sync-icon">↻</span>
+        <button type="button" class="fg-btn-icon" id="fg-btn-refresh" title="Real-time Sync Now" aria-label="Real-time Sync Now">
+          <span id="fg-sync-icon">${fgSvg("refresh", "fg-ui-icon-sm")}</span>
         </button>
 
-        <button type="button" class="fg-btn-icon" id="fg-btn-drawer" title="Toggle Detailed Positions Table (▲)">
+        <button type="button" class="fg-btn-icon" id="fg-btn-drawer" title="Toggle Detailed Positions Table" aria-label="Toggle Detailed Positions Table" aria-expanded="false">
           <span id="fg-drawer-icon">▲</span>
         </button>
 
-        <button type="button" class="fg-btn-icon" id="fg-btn-minimize" title="Minimize Status Bar (-)">
+        <button type="button" class="fg-btn-icon" id="fg-btn-minimize" title="Minimize Status Bar (Alt+S)" aria-label="Minimize Status Bar">
           <span>—</span>
         </button>
       </div>
@@ -1355,9 +1440,15 @@
     if (drawerRefreshBtn) drawerRefreshBtn.addEventListener("click", triggerRefresh);
 
     // Detailed Table Toggle (opened from "▲" button or PnL badge)
+    const syncDrawerAria = (open) => {
+      drawerToggleBtn?.setAttribute("aria-expanded", open ? "true" : "false");
+      pnlBadge?.setAttribute("aria-expanded", open ? "true" : "false");
+    };
+
     const toggleDrawer = () => {
       isDrawerOpen = !isDrawerOpen;
       drawer.classList.toggle("fg-drawer-open", isDrawerOpen);
+      syncDrawerAria(isDrawerOpen);
       const icon = shadowRoot.getElementById("fg-drawer-icon");
       if (icon) icon.textContent = isDrawerOpen ? "▼" : "▲";
       if (isDrawerOpen) {
@@ -1374,6 +1465,7 @@
     drawerCloseBtn.addEventListener("click", () => {
       isDrawerOpen = false;
       drawer.classList.remove("fg-drawer-open");
+      syncDrawerAria(false);
       const icon = shadowRoot.getElementById("fg-drawer-icon");
       if (icon) icon.textContent = "▲";
     });
@@ -1389,7 +1481,9 @@
       tabPositions.addEventListener("click", () => {
         drawerActiveTab = "positions";
         tabPositions.classList.add("fg-tab-active");
+        tabPositions.setAttribute("aria-selected", "true");
         tabDailyPnl?.classList.remove("fg-tab-active");
+        tabDailyPnl?.setAttribute("aria-selected", "false");
         if (tableWrap) tableWrap.style.display = "block";
         if (dailyWrap) dailyWrap.style.display = "none";
         if (dailyActions) dailyActions.style.display = "none";
@@ -1401,7 +1495,9 @@
       tabDailyPnl.addEventListener("click", () => {
         drawerActiveTab = "daily";
         tabDailyPnl.classList.add("fg-tab-active");
+        tabDailyPnl.setAttribute("aria-selected", "true");
         tabPositions?.classList.remove("fg-tab-active");
+        tabPositions?.setAttribute("aria-selected", "false");
         if (tableWrap) tableWrap.style.display = "none";
         if (dailyWrap) dailyWrap.style.display = "block";
         if (dailyActions) dailyActions.style.display = "flex";
@@ -1482,7 +1578,7 @@
       if (confirm(`Exit ALL open positions for profile [${currentProfile}]?`)) {
         closeAllBtn.textContent = "Exiting All...";
         chrome.runtime.sendMessage({ type: "CLOSE_ALL_POSITIONS", profile: currentProfile }, (res) => {
-          closeAllBtn.innerHTML = `<span>⚠️</span> Exit All Positions`;
+          closeAllBtn.innerHTML = `${fgSvg("alert", "fg-ui-icon-sm")} <span>Exit All Positions</span>`;
           showToast(`All positions closed for [${currentProfile}].`, true);
         });
       }
@@ -1491,21 +1587,22 @@
     // Export Selected Profile Trade Details CSV
     const exportAllTradesBtn = shadowRoot.getElementById("fg-btn-export-all-trades");
     if (exportAllTradesBtn) {
+      const defaultAllHtml = exportAllTradesBtn.innerHTML;
       exportAllTradesBtn.addEventListener("click", () => {
         exportAllTradesBtn.disabled = true;
-        exportAllTradesBtn.textContent = "⏳ Downloading...";
+        exportAllTradesBtn.textContent = "Downloading...";
         showToast("Fetching trade details and generating individual CSV files for all profiles in profit/loss...", false);
         chrome.runtime.sendMessage({ type: "EXPORT_ALL_PROFILES_TRADES_CSV", force: true }, (res) => {
           exportAllTradesBtn.disabled = false;
           if (res && res.success) {
-            exportAllTradesBtn.textContent = `✅ Exported ${res.exportedCount} CSVs!`;
+            exportAllTradesBtn.textContent = `Exported ${res.exportedCount} CSVs`;
             showToast(`Downloaded ${res.exportedCount} individual CSV files (${res.totalTradesCount} trades) for all profiles!`, false);
           } else {
-            exportAllTradesBtn.textContent = "⚠️ Export Failed";
+            exportAllTradesBtn.textContent = "Export Failed";
             showToast(res?.error || "Failed to export all profiles trades CSV", true);
           }
           setTimeout(() => {
-            exportAllTradesBtn.textContent = "📥 All Profiles CSVs";
+            exportAllTradesBtn.innerHTML = defaultAllHtml;
           }, 3500);
         });
       });
@@ -1513,21 +1610,22 @@
 
     const exportTradesBtn = shadowRoot.getElementById("fg-btn-export-trades");
     if (exportTradesBtn) {
+      const defaultSelHtml = exportTradesBtn.innerHTML;
       exportTradesBtn.addEventListener("click", () => {
         const targetProf = currentProfile;
         exportTradesBtn.disabled = true;
-        exportTradesBtn.textContent = "⏳ Fetching...";
+        exportTradesBtn.textContent = "Fetching...";
         chrome.runtime.sendMessage({ type: "EXPORT_TRADES_CSV", profile: targetProf }, (res) => {
           exportTradesBtn.disabled = false;
           if (res && res.success) {
-            exportTradesBtn.textContent = `✅ Exported ${res.count} Trades!`;
+            exportTradesBtn.textContent = `Exported ${res.count} Trades`;
             showToast(`Exported ${res.count} trades for [${targetProf}] to CSV!`, false);
           } else {
-            exportTradesBtn.textContent = "⚠️ Export Failed";
+            exportTradesBtn.textContent = "Export Failed";
             showToast(res?.error || "Failed to export trades CSV", true);
           }
           setTimeout(() => {
-            exportTradesBtn.textContent = "📑 Selected Profile CSV";
+            exportTradesBtn.innerHTML = defaultSelHtml;
           }, 3500);
         });
       });
@@ -1892,9 +1990,9 @@
         drawerDailyUser = currentProfile || userList[0] || "ALL";
       }
 
-      let optionsHtml = `<option value="ALL" ${drawerDailyUser === "ALL" ? "selected" : ""}>👥 All Active Profiles</option>`;
+      let optionsHtml = `<option value="ALL" ${drawerDailyUser === "ALL" ? "selected" : ""}>All Active Profiles</option>`;
       optionsHtml += userList.map(u => 
-        `<option value="${u}" ${drawerDailyUser === u ? "selected" : ""}>👤 ${u}</option>`
+        `<option value="${u}" ${drawerDailyUser === u ? "selected" : ""}>${u}</option>`
       ).join("");
       dailyUserSel.innerHTML = optionsHtml;
       dailyUserSel.value = drawerDailyUser;
@@ -1928,6 +2026,11 @@
       pnlBadge.className = "fg-pnl-badge fg-pnl-negative";
     } else {
       pnlBadge.className = "fg-pnl-badge fg-pnl-neutral";
+    }
+
+    const pnlIconEl = shadowRoot.getElementById("fg-pnl-icon");
+    if (pnlIconEl) {
+      pnlIconEl.innerHTML = fgSvg(totalPnl < 0 ? "trendDown" : "trendUp", "fg-ui-icon-sm");
     }
 
     const st = engineStatusVal || "LIVE";
@@ -2054,7 +2157,7 @@
   function renderRank() {
     const rankBadge = shadowRoot.getElementById("fg-rank-badge");
     const rankText = shadowRoot.getElementById("fg-rank-text");
-    const drawerRank = shadowRoot.getElementById("fg-drawer-rank");
+    const drawerRankText = shadowRoot.getElementById("fg-drawer-rank-text");
 
     const runningList = (leaderboardData || []).filter(p => {
       const st = (p.status || "").toUpperCase();
@@ -2080,7 +2183,7 @@
       : `Rank -- of ${totalRunning} Running`;
 
     if (rankText) rankText.textContent = rankStr;
-    if (drawerRank) drawerRank.textContent = `🏆 ${rankStr}`;
+    if (drawerRankText) drawerRankText.textContent = rankStr;
     if (rankBadge) {
       rankBadge.className = "fg-rank-badge" + (Number(r) === 1 ? " top-1" : "");
       rankBadge.title = isRunning && r !== "--"
@@ -2091,8 +2194,8 @@
 
   // Render Drawer Header Meta
   function renderDrawerMeta() {
-    const rankEl = shadowRoot.getElementById("fg-drawer-rank");
-    const equityEl = shadowRoot.getElementById("fg-drawer-equity");
+    const rankTextEl = shadowRoot.getElementById("fg-drawer-rank-text");
+    const equityTextEl = shadowRoot.getElementById("fg-drawer-equity-text");
 
     const runningList = (leaderboardData || []).filter(p => {
       const st = (p.status || "").toUpperCase();
@@ -2112,14 +2215,14 @@
       }
     }
 
-    if (rankEl) {
-      rankEl.textContent = isRunning && r !== "--" ? `🏆 Rank #${r} of ${totalRunning} Running` : `🏆 Rank -- of ${totalRunning} Running`;
+    if (rankTextEl) {
+      rankTextEl.textContent = isRunning && r !== "--" ? `Rank #${r} of ${totalRunning} Running` : `Rank -- of ${totalRunning} Running`;
     }
 
     const eq = Number(accountData.account_equity) || 100000;
     const chg = Number(accountData.total_charges) || 0;
-    if (equityEl) {
-      equityEl.textContent = chg > 0 ? `💰 Equity: ${formatInr(eq)} • Charges: ₹${chg.toFixed(2)}` : `💰 Equity: ${formatInr(eq)}`;
+    if (equityTextEl) {
+      equityTextEl.textContent = chg > 0 ? `Equity: ${formatInr(eq)} • Charges: ₹${chg.toFixed(2)}` : `Equity: ${formatInr(eq)}`;
     }
   }
 
@@ -2254,31 +2357,36 @@
       <div class="fg-drawer-daily-bar">
         <div class="fg-drawer-daily-kpis">
           <div class="fg-drawer-kpi-card fg-drawer-kpi-profit" title="Sum of all positive daily profits">
-            <span>📈 Profit:</span>
+            ${fgSvg("trendUp", "fg-ui-icon-sm")}
+            <span>Profit:</span>
             <span>+${formatInr(summary.totalProfit)}</span>
             <span style="opacity:0.75;font-size:10px;">(${summary.winDaysCount}W)</span>
           </div>
           <div class="fg-drawer-kpi-card fg-drawer-kpi-loss" title="Sum of all daily losses">
-            <span>📉 Loss:</span>
+            ${fgSvg("trendDown", "fg-ui-icon-sm")}
+            <span>Loss:</span>
             <span>-${formatInr(summary.totalLoss)}</span>
             <span style="opacity:0.75;font-size:10px;">(${summary.lossDaysCount}L)</span>
           </div>
           <div class="fg-drawer-kpi-card ${netClass}" title="Net Overall P&L = Total Profit - Total Loss">
-            <span>💰 Net Total P&L:</span>
+            ${fgSvg("wallet", "fg-ui-icon-sm")}
+            <span>Net Total P&amp;L:</span>
             <span>${netSign}${formatInr(summary.netPnl)}</span>
           </div>
           <div class="fg-drawer-meta-pill" title="Win Rate percentage across trading days">
-            🎯 Win Rate: <strong>${winRateStr}</strong>
+            ${fgSvg("target", "fg-ui-icon-sm")} <span>Win Rate: <strong>${winRateStr}</strong></span>
           </div>
         </div>
-        <div style="font-size:11px;color:#94a3b8;font-weight:600;">
-          Showing: <span style="color:#38bdf8;">${isAll ? "👥 All Active Profiles" : `👤 ${drawerDailyUser}`}</span> • ${summary.totalTradingDays} Days Logged
+        <div style="font-size:11px;color:#94a3b8;font-weight:600;display:inline-flex;align-items:center;gap:5px;">
+          <span>Showing:</span>
+          <span style="color:#38bdf8;display:inline-flex;align-items:center;gap:4px;">${isAll ? `${fgSvg("users", "fg-ui-icon-sm")} All Active Profiles` : `${fgSvg("user", "fg-ui-icon-sm")} ${drawerDailyUser}`}</span>
+          <span>• ${summary.totalTradingDays} Days Logged</span>
         </div>
       </div>
       <div class="fg-drawer-daily-container">
         ${summary.records.length === 0 ? `
-          <div style="padding:28px 20px;text-align:center;color:#8b949e;">
-            <div style="font-size:13px;font-weight:700;color:#c9d1d9;">No Real Day-to-Day Records Found</div>
+          <div style="padding:28px 20px;text-align:center;color:#94a3b8;">
+            <div style="font-size:13px;font-weight:700;color:#cbd5e1;">No Real Day-to-Day Records Found</div>
             <div style="font-size:11px;margin-top:4px;">No trading activity logged yet for <strong>${isAll ? "active profiles" : drawerDailyUser}</strong>.</div>
           </div>
         ` : summary.records.map((r) => {
@@ -2312,8 +2420,8 @@
                   </div>
                 </div>
                 <div class="fg-daily-sub-bar">
-                  <span style="color:#a78bfa;font-weight:700;">👥 ${r.userBreakdown.length} Active Trader${r.userBreakdown.length === 1 ? "" : "s"} (${r.winningUsers || 0}W / ${r.losingUsers || 0}L)</span>
-                  <span style="color:#94a3b8;font-weight:600;">📊 ${trades} trades</span>
+                  <span style="color:#a78bfa;font-weight:700;display:inline-flex;align-items:center;gap:4px;">${fgSvg("users", "fg-ui-icon-sm")} ${r.userBreakdown.length} Active Trader${r.userBreakdown.length === 1 ? "" : "s"} (${r.winningUsers || 0}W / ${r.losingUsers || 0}L)</span>
+                  <span style="color:#94a3b8;font-weight:600;display:inline-flex;align-items:center;gap:4px;">${fgSvg("activity", "fg-ui-icon-sm")} ${trades} trades</span>
                 </div>
                 <div style="display:flex;flex-direction:column;gap:4px;margin-top:4px;">
                   ${r.userBreakdown.map((u) => {
@@ -2323,9 +2431,9 @@
                     const uColor = uProfit ? "#22c55e" : (uLoss ? "#ef4444" : "#94a3b8");
                     return `
                       <div style="display:flex;justify-content:space-between;align-items:center;background:rgba(13,17,23,0.5);border:1px solid rgba(255,255,255,0.04);border-radius:4px;padding:3px 8px;font-size:11px;">
-                        <span style="font-weight:700;color:#f8fafc;">👤 ${u.user}</span>
+                        <span style="font-weight:700;color:#f8fafc;display:inline-flex;align-items:center;gap:4px;">${fgSvg("user", "fg-ui-icon-sm")} ${u.user}</span>
                         <span style="font-size:10px;color:#94a3b8;">${u.tradesCount} trade${u.tradesCount === 1 ? "" : "s"}</span>
-                        <span style="font-family:monospace;font-weight:800;color:${uColor};">${uSign}${formatInr(u.pnl)}</span>
+                        <span style="font-family:monospace;font-weight:800;color:${uColor};font-variant-numeric:tabular-nums;">${uSign}${formatInr(u.pnl)}</span>
                       </div>
                     `;
                   }).join("")}
@@ -2353,7 +2461,7 @@
                 </div>
 
                 <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;margin-bottom:4px;">
-                  <span style="color:#38bdf8;font-weight:700;font-size:11px;">👤 ${r.user || drawerDailyUser}</span>
+                  <span style="color:#38bdf8;font-weight:700;font-size:11px;display:inline-flex;align-items:center;gap:4px;">${fgSvg("user", "fg-ui-icon-sm")} ${r.user || drawerDailyUser}</span>
                   <span style="font-size:9.5px;font-weight:800;letter-spacing:0.4px;padding:1px 6px;border-radius:3px;text-transform:uppercase;background:rgba(255,255,255,0.08);color:${isProfit ? '#22c55e' : (isLoss ? '#ef4444' : '#94a3b8')}">${r.status || (isProfit ? 'PROFIT' : (isLoss ? 'LOSS' : 'BREAKEVEN'))}</span>
                 </div>
 
