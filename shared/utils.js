@@ -9,10 +9,10 @@
     module.exports = api;
   }
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
-  const API_BASE = "https://api.fingroww.tech";
-  const FALLBACK_API_BASE = "https://fingroww-trading-y3na.onrender.com";
+  const API_BASE = "https://fingroww-trading.onrender.com";
+  const FALLBACK_API_BASE = "https://api.fingroww.tech";
   const LOCAL_API_BASE = "http://127.0.0.1:8787";
-  const LEGACY_API_BASE = "https://fingroww-trading.onrender.com";
+  const LEGACY_API_BASE = "https://fingroww-trading-y3na.onrender.com";
 
   const API_HOSTS = [API_BASE, FALLBACK_API_BASE, LOCAL_API_BASE, LEGACY_API_BASE];
 

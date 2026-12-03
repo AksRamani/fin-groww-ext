@@ -2,6 +2,9 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 
 const {
+  API_BASE,
+  FALLBACK_API_BASE,
+  API_HOSTS,
   TRADE_CSV_HEADERS,
   getIstDateInfo,
   getIstDateKeyFromValue,
@@ -151,4 +154,11 @@ test("isResponseScopedToDifferentProfile catches mismatched or duplicate trade s
     isResponseScopedToDifferentProfile("Carol", { user_name: "Alice" }, [], [], seen),
     true
   );
+});
+
+test("API_HOSTS prioritizes web Render URL first and api.fingroww.tech second", () => {
+  assert.equal(API_BASE, "https://fingroww-trading.onrender.com");
+  assert.equal(FALLBACK_API_BASE, "https://api.fingroww.tech");
+  assert.equal(API_HOSTS[0], "https://fingroww-trading.onrender.com");
+  assert.equal(API_HOSTS[1], "https://api.fingroww.tech");
 });
